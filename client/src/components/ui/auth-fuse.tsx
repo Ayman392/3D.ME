@@ -1,206 +1,102 @@
 "use client";
 
 import * as React from "react";
-import { useState, useId, useEffect, useMemo } from "react";
+import { useState, useId } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import * as LabelPrimitive from "@radix-ui/react-label";
-import { cva, type VariantProps } from "class-variance-authority";
-import {
-  Eye,
-  EyeOff,
-  Sparkles,
-  Box,
-  ArrowRight,
-  Lock,
-  Mail,
-  User,
-} from "lucide-react";
+import Link from "next/link";
+import { Eye, EyeOff, ArrowRight, Loader2 } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import Image from "next/image";
-import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { DoodleButton } from "@/components/ui/doodle-button";
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export interface TypewriterProps {
-  text: string | string[];
-  speed?: number;
-  cursor?: string;
-  loop?: boolean;
-  deleteSpeed?: number;
-  delay?: number;
-  className?: string;
+function GoogleIcon() {
+  return (
+    <svg className="size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+      />
+    </svg>
+  );
 }
 
-export function Typewriter({
-  text,
-  speed = 100,
-  cursor = "|",
-  loop = false,
-  deleteSpeed = 50,
-  delay = 1500,
-  className,
-}: TypewriterProps) {
-  const [displayText, setDisplayText] = useState("");
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [textArrayIndex, setTextArrayIndex] = useState(0);
+const inputBase =
+  "h-11 w-full rounded-xl border border-white/70 bg-white/75 px-3.5 text-sm text-[#0B132B] placeholder:text-[#0B132B]/40 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_2px_6px_rgba(0,40,90,0.05)] transition-all focus:border-[#00A2FF]/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00A2FF]/20 disabled:opacity-50 dark:border-white/12 dark:bg-white/[0.06] dark:text-[#F1F7FF] dark:placeholder:text-white/35 dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] dark:focus:border-[#00A2FF]/60 dark:focus:bg-white/[0.09]";
 
-  const textKey = Array.isArray(text) ? text.join("\u0000") : text;
-  const textArray = useMemo(
-    () => (Array.isArray(text) ? text : [text]),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [textKey],
+function FieldLabel({
+  htmlFor,
+  children,
+}: {
+  htmlFor: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label
+      htmlFor={htmlFor}
+      className="text-xs font-medium text-[#0B132B]/70 dark:text-[#F1F7FF]/70"
+    >
+      {children}
+    </label>
   );
-  const currentText = textArray[textArrayIndex] || "";
+}
 
-  useEffect(() => {
-    if (!currentText) return;
-
-    let innerTimer: ReturnType<typeof setTimeout> | undefined;
-
-    const timeout = setTimeout(
-      () => {
-        if (!isDeleting) {
-          if (currentIndex < currentText.length) {
-            setDisplayText((prev) => prev + currentText[currentIndex]);
-            setCurrentIndex((prev) => prev + 1);
-          } else if (loop) {
-            innerTimer = setTimeout(() => setIsDeleting(true), delay);
-          }
-        } else {
-          if (displayText.length > 0) {
-            setDisplayText((prev) => prev.slice(0, -1));
-          } else {
-            setIsDeleting(false);
-            setCurrentIndex(0);
-            setTextArrayIndex((prev) => (prev + 1) % textArray.length);
-          }
-        }
-      },
-      isDeleting ? deleteSpeed : speed,
-    );
-
-    return () => {
-      clearTimeout(timeout);
-      if (innerTimer) clearTimeout(innerTimer);
-    };
-  }, [
-    currentIndex,
-    isDeleting,
-    currentText,
-    textArray.length,
-    loop,
-    speed,
-    deleteSpeed,
-    delay,
-    displayText,
-  ]);
+function PasswordField({
+  value,
+  onChange,
+  placeholder,
+  autoComplete,
+}: {
+  value: string;
+  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  placeholder: string;
+  autoComplete: string;
+}) {
+  const id = useId();
+  const [visible, setVisible] = useState(false);
 
   return (
-    <span className={className}>
-      {displayText}
-      <span className="animate-pulse text-[var(--brand,#ff6b2c)]">
-        {cursor}
-      </span>
-    </span>
+    <div className="grid gap-1.5">
+      <FieldLabel htmlFor={id}>Password</FieldLabel>
+      <div className="relative">
+        <input
+          id={id}
+          name="password"
+          type={visible ? "text" : "password"}
+          value={value}
+          onChange={onChange}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          required
+          className={cn(inputBase, "pr-10")}
+        />
+        <button
+          type="button"
+          onClick={() => setVisible((v) => !v)}
+          aria-label={visible ? "Hide password" : "Show password"}
+          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[#0B132B]/45 transition-colors hover:text-[#0B132B] dark:text-white/45 dark:hover:text-white"
+        >
+          {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+        </button>
+      </div>
+    </div>
   );
 }
-
-const labelVariants = cva(
-  "text-xs font-bold uppercase tracking-wider text-foreground/90 peer-disabled:cursor-not-allowed peer-disabled:opacity-70",
-);
-
-const Label = React.forwardRef<
-  React.ElementRef<typeof LabelPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root> &
-    VariantProps<typeof labelVariants>
->(({ className, ...props }, ref) => (
-  <LabelPrimitive.Root
-    ref={ref}
-    className={cn(labelVariants(), className)}
-    {...props}
-  />
-));
-Label.displayName = LabelPrimitive.Root.displayName;
-
-interface DoodleInputProps extends React.ComponentProps<"input"> {
-  icon?: React.ReactNode;
-}
-
-const DoodleInput = React.forwardRef<HTMLInputElement, DoodleInputProps>(
-  ({ className, type, icon, ...props }, ref) => {
-    return (
-      <div className="relative flex items-center">
-        {icon && (
-          <span className="pointer-events-none absolute left-3.5 flex items-center text-muted-foreground">
-            {icon}
-          </span>
-        )}
-        <input
-          type={type}
-          className={cn(
-            "flex h-11 w-full rounded-xl border-2 border-foreground/80 bg-background/95 px-3.5 py-2.5 text-sm font-medium text-foreground shadow-[0_3px_0_var(--foreground)] transition-all placeholder:font-normal placeholder:text-muted-foreground/70 focus:border-[var(--brand,#ff6b2c)] focus:shadow-[0_3px_0_var(--brand,#ff6b2c)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50",
-            icon && "pl-10",
-            className,
-          )}
-          ref={ref}
-          {...props}
-        />
-      </div>
-    );
-  },
-);
-DoodleInput.displayName = "DoodleInput";
-
-export interface PasswordInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
-  label?: string;
-}
-
-const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
-  ({ className, label, ...props }, ref) => {
-    const id = useId();
-    const [showPassword, setShowPassword] = useState(false);
-    const togglePasswordVisibility = () => setShowPassword((prev) => !prev);
-    return (
-      <div className="grid w-full items-center gap-1.5">
-        {label && <Label htmlFor={id}>{label}</Label>}
-        <div className="relative flex items-center">
-          <span className="pointer-events-none absolute left-3.5 flex items-center text-muted-foreground">
-            <Lock className="size-4" />
-          </span>
-          <input
-            id={id}
-            type={showPassword ? "text" : "password"}
-            className={cn(
-              "flex h-11 w-full rounded-xl border-2 border-foreground/80 bg-background/95 pl-10 pr-11 py-2.5 text-sm font-medium text-foreground shadow-[0_3px_0_var(--foreground)] transition-all placeholder:font-normal placeholder:text-muted-foreground/70 focus:border-[var(--brand,#ff6b2c)] focus:shadow-[0_3px_0_var(--brand,#ff6b2c)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50",
-              className,
-            )}
-            ref={ref}
-            {...props}
-          />
-          <button
-            type="button"
-            onClick={togglePasswordVisibility}
-            className="absolute inset-y-0 right-0 flex h-full w-11 items-center justify-center rounded-r-xl text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
-            aria-label={showPassword ? "Hide password" : "Show password"}
-          >
-            {showPassword ? (
-              <EyeOff className="size-4" aria-hidden="true" />
-            ) : (
-              <Eye className="size-4" aria-hidden="true" />
-            )}
-          </button>
-        </div>
-      </div>
-    );
-  },
-);
-PasswordInput.displayName = "PasswordInput";
 
 function SignInForm() {
   const router = useRouter();
@@ -212,8 +108,8 @@ function SignInForm() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const handleSignIn = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
     setError(null);
     setLoading(true);
 
@@ -238,7 +134,7 @@ function SignInForm() {
       setError(
         err instanceof Error
           ? err.message
-          : "Check your Supabase URL/Key in .env.local and restart dev server.",
+          : "Unable to sign in. Check your Supabase configuration.",
       );
     } finally {
       setLoading(false);
@@ -246,68 +142,52 @@ function SignInForm() {
   };
 
   return (
-    <form
-      onSubmit={handleSignIn}
-      autoComplete="on"
-      className="flex flex-col gap-5"
-    >
-      <div className="space-y-1 text-center">
-        <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Welcome back to{" "}
-          <span className="text-[var(--brand,#ff6b2c)]">3d.me</span>
-        </h1>
-        <p className="text-xs text-muted-foreground sm:text-sm">
-          Sign in to open your local 2D-to-3D workspace &amp; .GLB vault
-        </p>
-      </div>
-
-      <div className="grid gap-4">
-        <div className="grid gap-1.5">
-          <Label htmlFor="signin-email">Email</Label>
-          <DoodleInput
-            id="signin-email"
-            name="email"
-            type="email"
-            icon={<Mail className="size-4" />}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            required
-            autoComplete="email"
-          />
-        </div>
-
-        <PasswordInput
-          name="password"
-          label="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
+    <form onSubmit={handleSubmit} autoComplete="on" className="grid gap-4">
+      <div className="grid gap-1.5">
+        <FieldLabel htmlFor="signin-email">Email</FieldLabel>
+        <input
+          id="signin-email"
+          name="email"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@example.com"
+          autoComplete="email"
           required
-          autoComplete="current-password"
-          placeholder="Enter your password"
+          className={inputBase}
         />
-
-        {error && (
-          <div className="rounded-xl border-2 border-destructive bg-destructive/10 px-3.5 py-2.5 text-xs font-semibold text-destructive">
-            {error}
-          </div>
-        )}
-
-        <div className="pt-1">
-          <DoodleButton
-            type="submit"
-            variant="solid"
-            size="md"
-            disabled={loading}
-            className="w-full"
-          >
-            <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
-              <span>{loading ? "Signing in..." : "Enter 3D Studio"}</span>
-              {!loading && <ArrowRight className="size-4 shrink-0" />}
-            </span>
-          </DoodleButton>
-        </div>
       </div>
+
+      <PasswordField
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        placeholder="Enter your password"
+        autoComplete="current-password"
+      />
+
+      {error && (
+        <p className="rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:text-red-300">
+          {error}
+        </p>
+      )}
+
+      <button
+        type="submit"
+        disabled={loading}
+        className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#0B132B] px-5 text-sm font-medium text-[#F1F7FF] shadow-[0_10px_24px_-8px_rgba(0,40,90,0.45)] transition-all hover:bg-[#162244] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00A2FF] disabled:opacity-60 dark:bg-[#F1F7FF] dark:text-[#0B132B] dark:shadow-[0_10px_24px_-8px_rgba(0,162,255,0.22)] dark:hover:bg-white"
+      >
+        {loading ? (
+          <>
+            <Loader2 className="size-4 animate-spin" />
+            <span>Signing in...</span>
+          </>
+        ) : (
+          <>
+            <span>Continue to Studio</span>
+            <ArrowRight className="size-4" />
+          </>
+        )}
+      </button>
     </form>
   );
 }
@@ -321,8 +201,8 @@ function SignUpForm() {
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const handleSignUp = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
     setError(null);
     setInfo(null);
 
@@ -338,7 +218,7 @@ function SignUpForm() {
       !/[0-9]/.test(password)
     ) {
       setError(
-        "Password must be 8+ characters with uppercase, lowercase, and a number.",
+        "Password needs 8+ characters with uppercase, lowercase, and a number.",
       );
       return;
     }
@@ -368,9 +248,7 @@ function SignUpForm() {
         router.push("/dashboard");
         router.refresh();
       } else {
-        setInfo(
-          "Account created! Check your email to confirm your address before signing in.",
-        );
+        setInfo("Check your email to confirm your account before signing in.");
       }
     } catch (err) {
       setError(
@@ -384,106 +262,84 @@ function SignUpForm() {
   };
 
   return (
-    <form
-      onSubmit={handleSignUp}
-      autoComplete="on"
-      className="flex flex-col gap-5"
-    >
-      <div className="space-y-1 text-center">
-        <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Create your <span className="text-[var(--brand,#ff6b2c)]">3d.me</span>{" "}
-          account
-        </h1>
-        <p className="text-xs text-muted-foreground sm:text-sm">
-          Save generated .GLB models and inspect them anytime
-        </p>
-      </div>
-
-      <div className="grid gap-4">
-        <div className="grid gap-1.5">
-          <Label htmlFor="signup-name">Full Name</Label>
-          <DoodleInput
-            id="signup-name"
-            name="name"
-            type="text"
-            icon={<User className="size-4" />}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Your name"
-            required
-            autoComplete="name"
-          />
-        </div>
-
-        <div className="grid gap-1.5">
-          <Label htmlFor="signup-email">Email</Label>
-          <DoodleInput
-            id="signup-email"
-            name="email"
-            type="email"
-            icon={<Mail className="size-4" />}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            required
-            autoComplete="email"
-          />
-        </div>
-
-        <PasswordInput
-          name="password"
-          label="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
+    <form onSubmit={handleSubmit} autoComplete="on" className="grid gap-4">
+      <div className="grid gap-1.5">
+        <FieldLabel htmlFor="signup-name">Full name</FieldLabel>
+        <input
+          id="signup-name"
+          name="name"
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Your name"
+          autoComplete="name"
           required
-          autoComplete="new-password"
-          placeholder="8+ chars, upper, lower & number"
+          className={inputBase}
         />
-
-        {error && (
-          <div className="rounded-xl border-2 border-destructive bg-destructive/10 px-3.5 py-2.5 text-xs font-semibold text-destructive">
-            {error}
-          </div>
-        )}
-
-        {info && (
-          <div className="rounded-xl border-2 border-foreground/40 bg-muted px-3.5 py-2.5 text-xs font-semibold text-foreground">
-            {info}
-          </div>
-        )}
-
-        <div className="pt-1">
-          <DoodleButton
-            type="submit"
-            variant="solid"
-            size="md"
-            disabled={loading}
-            className="w-full"
-          >
-            <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
-              <span>{loading ? "Creating account..." : "Create Account"}</span>
-              {!loading && <ArrowRight className="size-4 shrink-0" />}
-            </span>
-          </DoodleButton>
-        </div>
       </div>
+
+      <div className="grid gap-1.5">
+        <FieldLabel htmlFor="signup-email">Email</FieldLabel>
+        <input
+          id="signup-email"
+          name="email"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@example.com"
+          autoComplete="email"
+          required
+          className={inputBase}
+        />
+      </div>
+
+      <PasswordField
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        placeholder="8+ chars, upper, lower & number"
+        autoComplete="new-password"
+      />
+
+      {error && (
+        <p className="rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:text-red-300">
+          {error}
+        </p>
+      )}
+
+      {info && (
+        <p className="rounded-xl border border-[#00A2FF]/30 bg-[#00A2FF]/10 px-3.5 py-2.5 text-xs font-medium text-[#0B132B] dark:text-[#F1F7FF]">
+          {info}
+        </p>
+      )}
+
+      <button
+        type="submit"
+        disabled={loading}
+        className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#0B132B] px-5 text-sm font-medium text-[#F1F7FF] shadow-[0_10px_24px_-8px_rgba(0,40,90,0.45)] transition-all hover:bg-[#162244] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00A2FF] disabled:opacity-60 dark:bg-[#F1F7FF] dark:text-[#0B132B] dark:shadow-[0_10px_24px_-8px_rgba(0,162,255,0.22)] dark:hover:bg-white"
+      >
+        {loading ? (
+          <>
+            <Loader2 className="size-4 animate-spin" />
+            <span>Creating account...</span>
+          </>
+        ) : (
+          <>
+            <span>Create account</span>
+            <ArrowRight className="size-4" />
+          </>
+        )}
+      </button>
     </form>
   );
 }
 
-function AuthFormContainer({
-  isSignIn,
-  onSetMode,
-  bgHoverImage,
-  quote,
-}: {
-  isSignIn: boolean;
-  onSetMode: (signIn: boolean) => void;
-  bgHoverImage: string;
-  quote: { text: string; author: string };
-}) {
+export interface AuthUIProps {
+  defaultMode?: "signin" | "signup";
+}
+
+export function AuthUI({ defaultMode = "signin" }: AuthUIProps) {
+  const isSignIn = defaultMode === "signin";
   const [oauthError, setOauthError] = useState<string | null>(null);
-  const [isHovered, setIsHovered] = useState(false);
 
   const handleGoogleSignIn = async () => {
     setOauthError(null);
@@ -495,222 +351,107 @@ function AuthFormContainer({
           redirectTo: `${window.location.origin}/dashboard`,
         },
       });
-      if (error) {
-        setOauthError(error.message);
-      }
+      if (error) setOauthError(error.message);
     } catch {
       setOauthError("Google sign-in is not configured yet.");
     }
   };
 
   return (
-    <div
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-      className="relative w-full max-w-[460px] overflow-hidden rounded-[2rem] border-2 border-foreground bg-card p-5 shadow-[0_7px_0_var(--foreground)] sm:p-7"
-    >
-      {/* Background Hover Image behind Sign In / Sign Up Section */}
-      <div
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute inset-0 z-0 bg-cover bg-center transition-all duration-700 ease-out",
-          isHovered ? "scale-105 opacity-30" : "scale-100 opacity-0",
-        )}
-        style={{ backgroundImage: `url(${bgHoverImage})` }}
-      />
-      <div
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute inset-0 z-0 transition-opacity duration-500",
-          isHovered
-            ? "bg-gradient-to-b from-background/80 via-background/70 to-background/90 opacity-100"
-            : "opacity-0",
-        )}
-      />
+    <main className="flex min-h-screen w-full items-center justify-center bg-background px-4 pt-10 pb-28 sm:px-6 md:pt-28 md:pb-12">
+      {/* Outer glass shell matching HeroSection + Nimbus Navbar */}
+      <div className="w-full max-w-4xl overflow-hidden rounded-[32px] border border-white/85 bg-white/55 p-2 shadow-[inset_0_1px_1px_rgba(255,255,255,0.95),0_28px_70px_-20px_rgba(0,40,90,0.34)] backdrop-blur-xl sm:p-3 dark:border-white/15 dark:bg-[#0A1228]/55 dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_28px_70px_-20px_rgba(0,0,0,0.75)]">
+        <div className="grid overflow-hidden rounded-[24px] ring-1 ring-inset ring-white/40 md:grid-cols-12 dark:ring-white/10">
+          {/* Left visual pane (desktop) */}
+          <div className="relative hidden md:col-span-5 md:block">
+            <video
+              src="/videos/hero-3d-motion.mp4"
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="metadata"
+              className="h-full w-full object-cover"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B132B]/75 via-[#0B132B]/15 to-transparent" />
+            <div className="absolute inset-x-6 bottom-6 flex flex-col gap-1 text-[#F1F7FF]">
+              <span className="text-sm font-semibold tracking-tight">
+                3d.me
+              </span>
+              <p className="text-xs leading-relaxed text-white/75">
+                2D to 3D mesh workspace and .GLB vault.
+              </p>
+            </div>
+          </div>
 
-      {/* Foreground Auth Content */}
-      <div className="relative z-10">
-        {/* Brand Pill + Mode Switcher */}
-        <div className="mb-4 flex items-center justify-between">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2 rounded-full border-2 border-foreground bg-background px-3.5 py-1.5 text-xs font-extrabold tracking-tight text-foreground shadow-[0_3px_0_var(--foreground)] transition-transform hover:-translate-y-0.5"
-          >
-            <Box className="size-3.5 text-[var(--brand,#ff6b2c)]" />
-            <span>3d.me</span>
-          </Link>
+          {/* Right form pane */}
+          <div className="flex flex-col justify-center bg-white/65 p-6 sm:p-9 md:col-span-7 dark:bg-[#0B132B]/70">
+            {/* Pill switch synced with /login and /register routes */}
+            <div className="mb-6 flex items-center justify-between gap-4">
+              <div className="space-y-0.5">
+                <h1 className="text-2xl font-semibold tracking-tight text-[#0B132B] dark:text-[#F1F7FF]">
+                  {isSignIn ? "Sign in" : "Create account"}
+                </h1>
+                <p className="text-xs text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
+                  {isSignIn
+                    ? "Open your 3D studio & .GLB vault"
+                    : "Save and inspect generated meshes"}
+                </p>
+              </div>
 
-          <div className="inline-flex rounded-full border-2 border-foreground bg-background p-1 shadow-[0_3px_0_var(--foreground)]">
+              <div className="inline-flex shrink-0 rounded-full border border-white/70 bg-[#DCEBF5]/70 p-1 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85)] dark:border-white/10 dark:bg-white/[0.06] dark:shadow-none">
+                <Link
+                  href="/login"
+                  className={cn(
+                    "rounded-full px-3.5 py-1 text-xs font-medium transition-all",
+                    isSignIn
+                      ? "bg-white text-[#0B132B] shadow-[0_2px_8px_rgba(0,40,90,0.12)] dark:bg-[#F1F7FF] dark:text-[#0B132B]"
+                      : "text-[#0B132B]/60 hover:text-[#0B132B] dark:text-white/60 dark:hover:text-white",
+                  )}
+                >
+                  Login
+                </Link>
+                <Link
+                  href="/register"
+                  className={cn(
+                    "rounded-full px-3.5 py-1 text-xs font-medium transition-all",
+                    !isSignIn
+                      ? "bg-white text-[#0B132B] shadow-[0_2px_8px_rgba(0,40,90,0.12)] dark:bg-[#F1F7FF] dark:text-[#0B132B]"
+                      : "text-[#0B132B]/60 hover:text-[#0B132B] dark:text-white/60 dark:hover:text-white",
+                  )}
+                >
+                  Register
+                </Link>
+              </div>
+            </div>
+
+            {isSignIn ? <SignInForm /> : <SignUpForm />}
+
+            <div className="relative my-5 flex items-center">
+              <div className="flex-grow border-t border-[#0B132B]/10 dark:border-white/10" />
+              <span className="mx-3 text-xs text-[#0B132B]/45 dark:text-white/45">
+                or
+              </span>
+              <div className="flex-grow border-t border-[#0B132B]/10 dark:border-white/10" />
+            </div>
+
+            {oauthError && (
+              <p className="mb-3 rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-700 dark:text-red-300">
+                {oauthError}
+              </p>
+            )}
+
             <button
               type="button"
-              onClick={() => onSetMode(true)}
-              className={cn(
-                "rounded-full px-3.5 py-1 text-xs font-bold transition-all",
-                isSignIn
-                  ? "bg-[var(--brand,#ff6b2c)] text-white"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
+              onClick={handleGoogleSignIn}
+              className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-full border border-white/75 bg-white/80 px-5 text-sm font-medium text-[#0B132B] shadow-[inset_0_1px_1px_rgba(255,255,255,0.95),0_4px_12px_-4px_rgba(0,40,90,0.12)] transition-all hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00A2FF] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#F1F7FF] dark:shadow-none dark:hover:bg-white/[0.1]"
             >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetMode(false)}
-              className={cn(
-                "rounded-full px-3.5 py-1 text-xs font-bold transition-all",
-                !isSignIn
-                  ? "bg-[var(--brand,#ff6b2c)] text-white"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              Sign Up
+              <GoogleIcon />
+              <span>Continue with Google</span>
             </button>
           </div>
         </div>
-
-        <div className="mb-4 flex justify-center">
-          <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-foreground bg-background px-3 py-1 text-[11px] font-bold uppercase tracking-wider shadow-[0_2px_0_var(--foreground)]">
-            <Sparkles className="size-3 text-[var(--brand,#ff6b2c)]" />
-            <span className="text-[#2433c9] dark:text-[#ffd23f]">
-              {isSignIn ? "LOCAL 3D WORKSPACE" : "FREE CREATOR ACCOUNT"}
-            </span>
-          </span>
-        </div>
-
-        {isSignIn ? <SignInForm /> : <SignUpForm />}
-
-        {/* Divider */}
-        <div className="relative my-5 text-center text-xs font-semibold uppercase tracking-wider after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t-2 after:border-dashed after:border-foreground/20">
-          <span className="relative z-10 rounded-full bg-background/90 px-3 text-muted-foreground">
-            Or continue with
-          </span>
-        </div>
-
-        {oauthError && (
-          <div className="mb-3 rounded-xl border-2 border-destructive bg-destructive/10 px-3.5 py-2 text-xs font-semibold text-destructive">
-            {oauthError}
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={handleGoogleSignIn}
-          className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border-2 border-foreground bg-background/95 px-4 text-sm font-bold text-foreground shadow-[0_3px_0_var(--foreground)] transition-all hover:-translate-y-0.5 hover:bg-muted active:translate-y-0"
-        >
-          <Image
-            width={18}
-            height={18}
-            src="https://cdn.21st.dev/assets/mirror/38/38146bfd9eff6dbf0d74771f2e625c70d87d3770e0d080dbb6e50db1d5403f46.svg"
-            alt="Google icon"
-            className="h-4 w-4"
-          />
-          <span>Continue with Google</span>
-        </button>
-
-        <p className="mt-5 text-center text-xs text-muted-foreground">
-          {isSignIn ? "New to 3d.me?" : "Already have an account?"}{" "}
-          <button
-            type="button"
-            onClick={() => onSetMode(!isSignIn)}
-            className="font-bold text-[var(--brand,#ff6b2c)] underline-offset-4 hover:underline"
-          >
-            {isSignIn ? "Create an account" : "Sign in here"}
-          </button>
-        </p>
-
-        <blockquote className="mt-5 border-t-2 border-dashed border-foreground/15 pt-3.5 text-center">
-          <p className="text-xs font-semibold text-foreground/90">
-            “
-            <Typewriter key={quote.text} text={quote.text} speed={55} />”
-          </p>
-          <cite className="mt-1 block text-[10px] font-bold uppercase tracking-wider text-[var(--brand,#ff6b2c)] not-italic">
-            — {quote.author}
-          </cite>
-        </blockquote>
       </div>
-    </div>
-  );
-}
-
-interface AuthContentProps {
-  image?: {
-    src: string;
-    alt: string;
-  };
-  quote?: {
-    text: string;
-    author: string;
-  };
-}
-
-interface AuthUIProps {
-  defaultMode?: "signin" | "signup";
-  signInContent?: AuthContentProps;
-  signUpContent?: AuthContentProps;
-}
-
-const defaultSignInContent = {
-  image: {
-    src: "/auth/auth-signin.jpg",
-    alt: "3D mechanical bust and camera mesh studio render",
-  },
-  quote: {
-    text: "2D images into local 3D meshes in ~30 seconds.",
-    author: "3d.me Studio",
-  },
-};
-
-const defaultSignUpContent = {
-  image: {
-    src: "/auth/auth-signup.jpg",
-    alt: "3D diorama workspace studio render",
-  },
-  quote: {
-    text: "Zero cloud lock-in. Inspect and export .GLB locally.",
-    author: "3d.me Studio",
-  },
-};
-
-export function AuthUI({
-  defaultMode = "signin",
-  signInContent = {},
-  signUpContent = {},
-}: AuthUIProps) {
-  const [isSignIn, setIsSignIn] = useState(defaultMode === "signin");
-
-  const finalSignInContent = {
-    image: { ...defaultSignInContent.image, ...signInContent.image },
-    quote: { ...defaultSignInContent.quote, ...signInContent.quote },
-  };
-  const finalSignUpContent = {
-    image: { ...defaultSignUpContent.image, ...signUpContent.image },
-    quote: { ...defaultSignUpContent.quote, ...signUpContent.quote },
-  };
-
-  const currentContent = isSignIn ? finalSignInContent : finalSignUpContent;
-
-  return (
-    <div
-      className="flex min-h-screen w-full items-center justify-center bg-background px-4 pb-10 pt-24 sm:px-6"
-      style={{
-        backgroundImage:
-          "radial-gradient(color-mix(in oklab, var(--foreground) 14%, transparent) 1px, transparent 1px)",
-        backgroundSize: "20px 20px",
-      }}
-    >
-      <style>{`
-        input[type="password"]::-ms-reveal,
-        input[type="password"]::-ms-clear {
-          display: none;
-        }
-      `}</style>
-
-      <AuthFormContainer
-        isSignIn={isSignIn}
-        onSetMode={setIsSignIn}
-        bgHoverImage={currentContent.image.src}
-        quote={currentContent.quote}
-      />
-    </div>
+    </main>
   );
 }

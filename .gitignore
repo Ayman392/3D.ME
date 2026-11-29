@@ -1,0 +1,12 @@
+# Python (ai-engine)
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Root env files and OS junk
+.env
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

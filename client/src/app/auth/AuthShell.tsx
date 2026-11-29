@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useState } from "react";
 import Link from "next/link";
+import { Loader2 } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { createClient } from "@/lib/supabase/client";
@@ -54,20 +55,26 @@ interface AuthShellProps {
 
 export function AuthShell({ mode, title, subtitle, children }: AuthShellProps) {
   const [oauthError, setOauthError] = useState<string | null>(null);
+  const [oauthLoading, setOauthLoading] = useState(false);
 
   const handleGoogleAuth = async () => {
     setOauthError(null);
+    setOauthLoading(true);
     try {
       const supabase = createClient();
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}/dashboard`,
+          redirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
         },
       });
-      if (error) setOauthError(error.message);
+      if (error) {
+        setOauthError(error.message);
+        setOauthLoading(false);
+      }
     } catch {
       setOauthError("Google sign-in is not configured yet.");
+      setOauthLoading(false);
     }
   };
 
@@ -133,11 +140,21 @@ export function AuthShell({ mode, title, subtitle, children }: AuthShellProps) {
           <Button
             type="button"
             variant="outline"
+            disabled={oauthLoading}
             onClick={handleGoogleAuth}
             className="h-11 w-full gap-2.5 rounded-full border-white/80 bg-white/80 px-5 text-sm font-medium text-[#0B132B] shadow-[inset_0_1px_1px_rgba(255,255,255,0.95),0_4px_12px_-4px_rgba(0,40,90,0.12)] hover:bg-white hover:text-[#0B132B] focus-visible:ring-2 focus-visible:ring-[#00A2FF] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#F1F7FF] dark:shadow-none dark:hover:bg-white/[0.1] dark:hover:text-[#F1F7FF]"
           >
-            <GoogleIcon />
-            <span>Continue with Google</span>
+            {oauthLoading ? (
+              <>
+                <Loader2 className="size-4 animate-spin" />
+                <span>Redirecting to Google...</span>
+              </>
+            ) : (
+              <>
+                <GoogleIcon />
+                <span>Continue with Google</span>
+              </>
+            )}
           </Button>
         </div>
       </div>

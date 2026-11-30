@@ -17,7 +17,7 @@ import {
   HardDrive,
 } from "lucide-react";
 import AppSidebar from "@/components/layout/AppSidebar";
-import ProjectDetailModal from "@/components/catalog/ProjectDetailModal";
+import ProjectDetailModal from "@/components/catalog/ProjectDetailModel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";

@@ -4,7 +4,6 @@ import React, { Suspense, useRef, useEffect, useState, useMemo } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
   OrbitControls,
-  Stage,
   Grid,
   GizmoHelper,
   GizmoViewport,
@@ -13,18 +12,17 @@ import {
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
-  Maximize2,
   RotateCw,
   Eye,
   Grid3X3,
   RefreshCw,
   Box,
   Layers,
-  ZoomIn,
   Download,
   AlertCircle,
   Loader2,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 interface ModelViewerProps {
   glbUrl: string;
@@ -39,7 +37,11 @@ interface ModelViewerProps {
   clippingPlane?: { axis: "x" | "y" | "z"; offset: number; enabled: boolean };
   explodedOffset?: number;
   rotationEuler?: [number, number, number];
-  ghostComponents?: Array<{ name: string; size: [number, number, number]; position?: [number, number, number] }>;
+  ghostComponents?: Array<{
+    name: string;
+    size: [number, number, number];
+    position?: [number, number, number];
+  }>;
   dimensionLabels?: Array<{ text: string; position: [number, number, number] }>;
 }
 
@@ -74,8 +76,8 @@ function LoadedMesh({
       clippingPlane.axis === "x"
         ? new THREE.Vector3(1, 0, 0)
         : clippingPlane.axis === "y"
-        ? new THREE.Vector3(0, 1, 0)
-        : new THREE.Vector3(0, 0, 1);
+          ? new THREE.Vector3(0, 1, 0)
+          : new THREE.Vector3(0, 0, 1);
     return new THREE.Plane(normal, -clippingPlane.offset * 0.02);
   }, [clippingPlane]);
 
@@ -115,28 +117,10 @@ function LoadedMesh({
                 : [mesh.material];
 
               materials.forEach((mat) => {
-                if ("wireframe" in mat) {
-                  (mat as any).wireframe = wireframe;
-                }
                 mat.side = THREE.DoubleSide;
-                if (seeInside) {
-                  mat.transparent = true;
-                  mat.opacity = 0.35;
-                  mat.depthWrite = false;
-                } else {
-                  mat.transparent = false;
-                  mat.opacity = 1.0;
-                  mat.depthWrite = true;
-                }
                 if (mat instanceof THREE.MeshStandardMaterial) {
                   mat.roughness = 0.6;
                   mat.metalness = 0.1;
-                }
-                if (clipPlane) {
-                  mat.clippingPlanes = [clipPlane];
-                  mat.clipShadows = true;
-                } else {
-                  mat.clippingPlanes = [];
                 }
               });
             }
@@ -163,24 +147,48 @@ function LoadedMesh({
           console.error("GLTF Load Error:", err);
           setError("Failed to load 3D GLB mesh.");
         }
-      }
+      },
     );
 
     return () => {
       isCancelled = true;
     };
-  }, [url, onLoaded, clipPlane]);
+  }, [url, onLoaded]);
 
-  // Handle dynamic clipping plane updates
+  // Dynamic seeInside / X-Ray updates
   useEffect(() => {
     if (!scene) return;
     scene.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
         if (mesh.material) {
-          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const materials = Array.isArray(mesh.material)
+            ? mesh.material
+            : [mesh.material];
+          materials.forEach((mat) => {
+            mat.transparent = seeInside;
+            mat.opacity = seeInside ? 0.35 : 1.0;
+            mat.depthWrite = !seeInside;
+            mat.needsUpdate = true;
+          });
+        }
+      }
+    });
+  }, [scene, seeInside]);
+
+  // Dynamic clipping plane updates
+  useEffect(() => {
+    if (!scene) return;
+    scene.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        if (mesh.material) {
+          const materials = Array.isArray(mesh.material)
+            ? mesh.material
+            : [mesh.material];
           materials.forEach((mat) => {
             mat.clippingPlanes = clipPlane ? [clipPlane] : [];
+            mat.clipShadows = !!clipPlane;
             mat.needsUpdate = true;
           });
         }
@@ -188,21 +196,21 @@ function LoadedMesh({
     });
   }, [scene, clipPlane]);
 
-  // Handle rotationEuler updates (e.g. rotate for best print)
+  // Dynamic rotationEuler updates
   useEffect(() => {
     if (!scene) return;
     if (rotationEuler) {
       scene.rotation.set(
         (rotationEuler[0] * Math.PI) / 180,
         (rotationEuler[1] * Math.PI) / 180,
-        (rotationEuler[2] * Math.PI) / 180
+        (rotationEuler[2] * Math.PI) / 180,
       );
     } else {
       scene.rotation.set(0, 0, 0);
     }
   }, [scene, rotationEuler]);
 
-  // Handle exploded view offset
+  // Exploded view offset
   useEffect(() => {
     if (!scene) return;
     const off = (explodedOffset || 0) * 0.008;
@@ -226,7 +234,7 @@ function LoadedMesh({
     });
   }, [scene, explodedOffset]);
 
-  // Update wireframe state dynamically
+  // Dynamic wireframe updates
   useEffect(() => {
     if (!scene) return;
     scene.traverse((child) => {
@@ -238,7 +246,7 @@ function LoadedMesh({
             : [mesh.material];
           materials.forEach((mat) => {
             if ("wireframe" in mat) {
-              (mat as any).wireframe = wireframe;
+              (mat as THREE.MeshStandardMaterial).wireframe = wireframe;
             }
           });
         }
@@ -249,8 +257,8 @@ function LoadedMesh({
   if (error) {
     return (
       <Html center>
-        <div className="flex items-center gap-2 px-3 py-2 bg-red-950/80 border border-red-700/60 rounded text-red-200 text-xs font-mono">
-          <AlertCircle className="w-4 h-4 text-red-400" />
+        <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/15 px-3.5 py-2 font-mono text-xs text-red-700 backdrop-blur-md dark:text-red-200">
+          <AlertCircle className="size-4 shrink-0 text-red-500" />
           <span>{error}</span>
         </div>
       </Html>
@@ -260,8 +268,8 @@ function LoadedMesh({
   if (!scene) {
     return (
       <Html center>
-        <div className="flex items-center gap-2 px-4 py-2.5 bg-graphite-900/90 border border-graphite-700 rounded text-graphite-200 text-xs font-mono shadow-xl backdrop-blur-sm">
-          <Loader2 className="w-4 h-4 text-forge animate-spin" />
+        <div className="flex items-center gap-2 rounded-xl border border-white/80 bg-white/75 px-4 py-2.5 font-mono text-xs text-[#0B132B] shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-[#0A1228]/85 dark:text-[#F1F7FF]">
+          <Loader2 className="size-4 animate-spin text-[#00A2FF]" />
           <span>Rendering 3D mesh...</span>
         </div>
       </Html>
@@ -291,13 +299,29 @@ export default function ModelViewer({
   const [autoRotate, setAutoRotate] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [internalSeeInside, setInternalSeeInside] = useState(false);
+  const [isDark, setIsDark] = useState(false);
 
-  const activeSeeInside = seeInside !== undefined ? seeInside : internalSeeInside;
+  const activeSeeInside =
+    seeInside !== undefined ? seeInside : internalSeeInside;
   const [stats, setStats] = useState({
     vertices: vertexCount || 0,
     faces: faceCount || 0,
   });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const controlsRef = useRef<any>(null);
+
+  // Sync Three.js canvas background & grid with light/dark mode
+  useEffect(() => {
+    const syncTheme = () =>
+      setIsDark(document.documentElement.classList.contains("dark"));
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   const resetCamera = () => {
     if (controlsRef.current) {
@@ -312,40 +336,52 @@ export default function ModelViewer({
       : `${(fileSize / 1024).toFixed(1)} KB`;
   }, [fileSize]);
 
+  const toolBtn = (active: boolean) =>
+    `h-7 gap-1 rounded-full px-2.5 font-mono text-[11px] transition-all ${
+      active
+        ? "border-[#00A2FF]/50 bg-[#00A2FF]/15 font-semibold text-[#0077CC] hover:bg-[#00A2FF]/20 dark:text-[#5CC8FF]"
+        : "border-white/75 bg-white/60 text-[#0B132B]/70 hover:bg-white hover:text-[#0B132B] dark:border-white/12 dark:bg-white/[0.05] dark:text-[#F1F7FF]/65 dark:hover:bg-white/[0.1] dark:hover:text-[#F1F7FF]"
+    }`;
+
   return (
-    <div className="relative w-full h-full bg-graphite-950 select-none overflow-hidden flex flex-col">
-      {/* Top Professional CAD/DCC Header Bar */}
-      <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between px-3 py-2 bg-graphite-900/85 backdrop-blur-sm border-b border-graphite-800 text-xs font-mono">
-        <div className="flex items-center gap-3 text-graphite-300">
-          <div className="flex items-center gap-1.5 font-medium text-graphite-100">
-            <Box className="w-3.5 h-3.5 text-forge" />
-            <span className="truncate max-w-[200px]">{modelName}</span>
+    <div className="relative flex h-full w-full select-none flex-col overflow-hidden bg-background">
+      {/* Top Frosted-Glass Viewport Bar */}
+      <div className="absolute top-0 right-0 left-0 z-10 flex items-center justify-between border-b border-white/75 bg-white/55 px-3 py-2 font-mono text-xs backdrop-blur-xl dark:border-white/10 dark:bg-[#0A1228]/65">
+        <div className="flex items-center gap-2.5 text-[#0B132B]/75 dark:text-[#F1F7FF]/75">
+          <div className="flex items-center gap-1.5 font-semibold text-[#0B132B] dark:text-[#F1F7FF]">
+            <Box className="size-3.5 text-[#00A2FF]" />
+            <span className="max-w-[200px] truncate">{modelName}</span>
           </div>
-          <span className="text-graphite-600">|</span>
-          <span className="text-graphite-400">
+          <span className="opacity-30">|</span>
+          <span>
             {stats.vertices ? `${stats.vertices.toLocaleString()} verts` : "--"}
           </span>
-          <span className="text-graphite-600">·</span>
-          <span className="text-graphite-400">
+          <span className="opacity-30">·</span>
+          <span>
             {stats.faces ? `${stats.faces.toLocaleString()} tris` : "--"}
           </span>
           {formattedSize && (
             <>
-              <span className="text-graphite-600">·</span>
-              <span className="text-graphite-400">{formattedSize}</span>
+              <span className="opacity-30">·</span>
+              <span>{formattedSize}</span>
             </>
           )}
           {generationTime && (
             <>
-              <span className="text-graphite-600">·</span>
-              <span className="text-emerald-400">{generationTime}s</span>
+              <span className="opacity-30">·</span>
+              <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                {generationTime}s
+              </span>
             </>
           )}
         </div>
 
         {/* Toolbar Controls */}
-        <div className="flex items-center gap-1">
-          <button
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => {
               if (onToggleSeeInside) {
                 onToggleSeeInside();
@@ -354,89 +390,87 @@ export default function ModelViewer({
               }
             }}
             title="Toggle See Inside / X-Ray"
-            className={`px-2 py-1 rounded text-[11px] font-mono flex items-center gap-1 transition-colors border ${
-              activeSeeInside
-                ? "bg-forge/20 border-forge text-forge font-semibold"
-                : "bg-graphite-850 border-graphite-750 text-graphite-400 hover:text-graphite-200"
-            }`}
+            className={toolBtn(activeSeeInside)}
           >
-            <Eye className="w-3 h-3" />
+            <Eye className="size-3" />
             <span>See Inside</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setWireframe(!wireframe)}
             title="Toggle Wireframe (W)"
-            className={`px-2 py-1 rounded text-[11px] font-mono flex items-center gap-1 transition-colors border ${
-              wireframe
-                ? "bg-forge/20 border-forge text-forge"
-                : "bg-graphite-850 border-graphite-750 text-graphite-400 hover:text-graphite-200"
-            }`}
+            className={toolBtn(wireframe)}
           >
-            <Layers className="w-3 h-3" />
+            <Layers className="size-3" />
             <span>Wire</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setAutoRotate(!autoRotate)}
             title="Toggle Turntable Rotation (R)"
-            className={`px-2 py-1 rounded text-[11px] font-mono flex items-center gap-1 transition-colors border ${
-              autoRotate
-                ? "bg-forge/20 border-forge text-forge"
-                : "bg-graphite-850 border-graphite-750 text-graphite-400 hover:text-graphite-200"
-            }`}
+            className={toolBtn(autoRotate)}
           >
-            <RotateCw className="w-3 h-3" />
+            <RotateCw className="size-3" />
             <span>Turntable</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setShowGrid(!showGrid)}
             title="Toggle Ground Plane (G)"
-            className={`px-2 py-1 rounded text-[11px] font-mono flex items-center gap-1 transition-colors border ${
-              showGrid
-                ? "bg-graphite-800 border-graphite-700 text-graphite-200"
-                : "bg-graphite-850 border-graphite-750 text-graphite-500"
-            }`}
+            className={toolBtn(showGrid)}
           >
-            <Grid3X3 className="w-3 h-3" />
+            <Grid3X3 className="size-3" />
             <span>Grid</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={resetCamera}
             title="Reset Camera Framing"
-            className="px-2 py-1 bg-graphite-850 border border-graphite-750 hover:border-graphite-700 text-graphite-300 hover:text-white rounded text-[11px] font-mono flex items-center gap-1 transition-colors"
+            className={toolBtn(false)}
           >
-            <RefreshCw className="w-3 h-3" />
+            <RefreshCw className="size-3" />
             <span>Reset</span>
-          </button>
+          </Button>
 
           {onDownload && (
-            <button
+            <Button
+              type="button"
+              size="sm"
               onClick={onDownload}
               title="Download Binary GLB"
-              className="ml-2 px-2.5 py-1 bg-forge hover:bg-forge-hover text-graphite-950 font-semibold rounded text-[11px] font-mono flex items-center gap-1 transition-colors shadow-sm"
+              className="ml-1 h-7 gap-1 rounded-full bg-[#0B132B] px-3 font-mono text-[11px] font-medium text-[#F1F7FF] shadow-sm hover:bg-[#162244] dark:bg-[#F1F7FF] dark:text-[#0B132B] dark:hover:bg-white"
             >
-              <Download className="w-3 h-3" />
+              <Download className="size-3" />
               <span>Export GLB</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
       {/* Main 3D Canvas Area */}
-      <div className="flex-1 w-full h-full pt-8">
+      <div className="h-full w-full flex-1 pt-10">
         <Canvas
           shadows
           camera={{ position: [0, 1.8, 3.2], fov: 45 }}
           gl={{ antialias: true, alpha: false, preserveDrawingBuffer: true }}
-          className="w-full h-full cursor-grab active:cursor-grabbing"
+          className="h-full w-full cursor-grab active:cursor-grabbing"
         >
-          <color attach="background" args={["#0c0d11"]} />
+          <color attach="background" args={[isDark ? "#0B132B" : "#DCEBF5"]} />
 
           {/* Lighting Rig */}
-          <ambientLight intensity={0.7} />
+          <ambientLight intensity={isDark ? 0.7 : 0.9} />
           <directionalLight
             position={[4, 8, 5]}
             intensity={1.2}
@@ -444,7 +478,7 @@ export default function ModelViewer({
             shadow-mapSize={[1024, 1024]}
             shadow-bias={-0.0001}
           />
-          <directionalLight position={[-4, 3, -3]} intensity={0.4} />
+          <directionalLight position={[-4, 3, -3]} intensity={0.45} />
           <pointLight position={[0, -2, 2]} intensity={0.3} />
 
           {/* Ground Grid */}
@@ -454,10 +488,10 @@ export default function ModelViewer({
               args={[12, 12]}
               cellSize={0.4}
               cellThickness={0.7}
-              cellColor="#1c202a"
+              cellColor={isDark ? "#1a2744" : "#b8d0e3"}
               sectionSize={2}
               sectionThickness={1.2}
-              sectionColor="#293040"
+              sectionColor={isDark ? "#283c66" : "#8fb3cf"}
               fadeDistance={10}
               fadeStrength={1.5}
             />
@@ -490,20 +524,25 @@ export default function ModelViewer({
                     Math.max(0.1, item.size[1] * 0.015),
                   ] as [number, number, number];
                   const p = item.position
-                    ? ([item.position[0] * 0.015, item.position[2] * 0.015, item.position[1] * 0.015] as [
-                        number,
-                        number,
-                        number
-                      ])
+                    ? ([
+                        item.position[0] * 0.015,
+                        item.position[2] * 0.015,
+                        item.position[1] * 0.015,
+                      ] as [number, number, number])
                     : ([0, 0.5, 0] as [number, number, number]);
                   return (
                     <group key={idx} position={p}>
                       <mesh>
                         <boxGeometry args={s} />
-                        <meshBasicMaterial color="#ff7700" wireframe transparent opacity={0.65} />
+                        <meshBasicMaterial
+                          color="#00A2FF"
+                          wireframe
+                          transparent
+                          opacity={0.7}
+                        />
                       </mesh>
                       <Html center position={[0, s[1] / 2 + 0.1, 0]}>
-                        <div className="px-1.5 py-0.5 rounded bg-graphite-950/90 border border-forge/60 text-forge text-[9px] font-mono whitespace-nowrap shadow pointer-events-none">
+                        <div className="pointer-events-none rounded-md border border-[#00A2FF]/50 bg-[#0B132B]/90 px-1.5 py-0.5 font-mono text-[9px] whitespace-nowrap text-[#5CC8FF] shadow">
                           {item.name}
                         </div>
                       </Html>
@@ -526,7 +565,7 @@ export default function ModelViewer({
                       lbl.position[1] * 0.015,
                     ]}
                   >
-                    <div className="px-1.5 py-0.5 rounded bg-graphite-900/95 border border-graphite-700 text-graphite-200 text-[9px] font-mono whitespace-nowrap shadow-sm pointer-events-none">
+                    <div className="pointer-events-none rounded-md border border-white/70 bg-white/85 px-1.5 py-0.5 font-mono text-[9px] whitespace-nowrap text-[#0B132B] shadow-sm backdrop-blur-sm dark:border-white/15 dark:bg-[#0A1228]/90 dark:text-[#F1F7FF]">
                       {lbl.text}
                     </div>
                   </Html>
@@ -548,10 +587,10 @@ export default function ModelViewer({
             target={[0, 0.7, 0]}
           />
 
-          {/* Interactive Orientation Gizmo in bottom-right */}
+          {/* Interactive Orientation Gizmo */}
           <GizmoHelper alignment="bottom-right" margin={[60, 60]}>
             <GizmoViewport
-              axisColors={["#e53e3e", "#38a169", "#3182ce"]}
+              axisColors={["#ef4444", "#10b981", "#00A2FF"]}
               labelColor="#ffffff"
             />
           </GizmoHelper>
@@ -559,7 +598,7 @@ export default function ModelViewer({
       </div>
 
       {/* Bottom Viewport Status Line */}
-      <div className="absolute bottom-2 left-3 z-10 flex items-center gap-3 text-[10px] font-mono text-graphite-500 pointer-events-none">
+      <div className="pointer-events-none absolute bottom-2.5 left-3 z-10 flex items-center gap-2.5 rounded-full border border-white/70 bg-white/60 px-3 py-1 font-mono text-[10px] text-[#0B132B]/65 backdrop-blur-md dark:border-white/10 dark:bg-[#0A1228]/70 dark:text-[#F1F7FF]/60">
         <span>LMB: Orbit</span>
         <span>·</span>
         <span>RMB / Shift+LMB: Pan</span>

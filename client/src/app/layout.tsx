@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { Navbar } from "@/components/Home/Navbar/page";
+import { LayoutShell } from "./LayoutShell";
 
 const inter = Inter({
   variable: "--font-sans",
@@ -26,9 +26,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
       className={`${inter.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
-        <Navbar defaultDark={false} defaultActive={0} sound={false} />
-        <main className="flex-1 pb-24 md:pb-0 md:pt-20">{children}</main>
+      <body className="flex min-h-full flex-col">
+        <LayoutShell>{children}</LayoutShell>
       </body>
     </html>
   );

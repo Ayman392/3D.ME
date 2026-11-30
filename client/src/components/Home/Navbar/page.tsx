@@ -51,7 +51,23 @@ export type NavbarProps = {
   compact?: boolean;
   sound?: boolean;
   toggleSize?: number;
+  hideOnRoutes?: string[];
 };
+
+const HIDDEN_NAVBAR_ROUTES = [
+  "/dashboard",
+  "/cad",
+  "/text-to-3d",
+  "/models",
+  "/history",
+  "/settings",
+];
+
+function isRouteHidden(pathname: string, hiddenRoutes: string[]): boolean {
+  return hiddenRoutes.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`),
+  );
+}
 
 function renderNimbusIcon(icon?: NimbusIconName | React.ReactNode) {
   if (!icon) return null;
@@ -895,10 +911,26 @@ export function Navbar({
   compact,
   sound = false,
   toggleSize = 34,
+  hideOnRoutes = HIDDEN_NAVBAR_ROUTES,
 }: NavbarProps) {
   const pathname = usePathname();
   const [dark, setDark] = React.useState(defaultDark);
   const [hash, setHash] = React.useState("");
+
+  React.useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("theme");
+      if (saved === "dark") {
+        setDark(true);
+      } else if (saved === "light") {
+        setDark(false);
+      } else if (document.documentElement.classList.contains("dark")) {
+        setDark(true);
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+  }, []);
 
   React.useEffect(() => {
     const syncHash = () => setHash(window.location.hash || "");
@@ -928,7 +960,16 @@ export function Navbar({
 
   React.useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    try {
+      window.localStorage.setItem("theme", dark ? "dark" : "light");
+    } catch {
+      /* ignore storage errors */
+    }
   }, [dark]);
+
+  if (isRouteHidden(pathname, hideOnRoutes)) {
+    return null;
+  }
 
   const tone = dark ? "dark" : "light";
 

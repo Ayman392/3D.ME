@@ -1,10 +1,20 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/convert", "/library", "/models"];
+const PROTECTED_PREFIXES = [
+  "/dashboard",
+  "/convert",
+  "/library",
+  "/models",
+  "/studio",
+  "/cad",
+  "/history",
+  "/settings",
+  "/text-to-3d",
+];
 const AUTH_ROUTES = ["/login", "/register"];
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
   });

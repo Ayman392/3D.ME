@@ -2,11 +2,9 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
-import { createClient } from "@/lib/supabase/client";
-import FitTestModal, {
-  type FitTestSliceItem,
-} from "@/components/cad/FitTestModal";
-import CadSettingsModal from "@/components/cad/CadSettingsModal";
+import { createClient } from "@/utils/supabase/client";
+import FitTestModal, { type FitTestSliceItem } from "@/app/cad/FitTestModal";
+import CadSettingsModal from "@/app/cad/CadSettingsModal";
 import { StudioToolRail, type StudioToolId } from "./StudioToolRail";
 import {
   GeneratorPanel,
@@ -45,6 +43,8 @@ interface RawEngineGenerateResponse {
   glb_url?: string;
   modelUrl?: string;
   model_url?: string;
+  output_glb?: string;
+  glb?: string;
   name?: string;
   title?: string;
   generationTime?: number;
@@ -58,6 +58,13 @@ interface RawEngineGenerateResponse {
   slices?: FitTestSliceItem[];
   message?: string;
   detail?: string;
+}
+
+const SCAN_EXTENSIONS = [".ply", ".obj", ".stl", ".glb", ".gltf"];
+
+function isScanFileName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return SCAN_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 function isSupabaseConfigured(): boolean {
@@ -93,6 +100,7 @@ export function StudioDashboard() {
   const [generationMode, setGenerationMode] = useState<GenerationMode>("hd");
   const [quality, setQuality] = useState<QualityTier>("Standard");
   const [prompt, setPrompt] = useState("");
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState<string | null>(
     null,
   );
@@ -103,6 +111,7 @@ export function StudioDashboard() {
   const [aiModel, setAiModel] = useState("3DMe-v3.1-Pro");
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isImportingScan, setIsImportingScan] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [activeModel, setActiveModel] = useState<ActiveModelState | null>(null);
   const [seeInside, setSeeInside] = useState(false);
@@ -202,11 +211,86 @@ export function StudioDashboard() {
     }
   };
 
+  const handleScanImport = useCallback(
+    async (file: File) => {
+      if (uploadedPreviewUrl?.startsWith("blob:")) {
+        URL.revokeObjectURL(uploadedPreviewUrl);
+      }
+      setUploadedFile(file);
+      setUploadedPreviewUrl(null);
+      setUploadedFileName(file.name);
+      setIsImportingScan(true);
+      setStatusMessage(`Importing 3D scan "${file.name}"...`);
+
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("quality", quality);
+        if (prompt.trim()) {
+          formData.append("prompt", prompt.trim());
+        }
+
+        const res = await fetch("/api/engine/scan/import", {
+          method: "POST",
+          body: formData,
+        }).catch(() => null);
+
+        if (!res || !res.ok) {
+          setStatusMessage(
+            `Scan "${file.name}" selected. Connect /api/engine/scan/import in the AI engine to process scan meshes.`,
+          );
+          return;
+        }
+
+        const data = (await res.json()) as RawEngineGenerateResponse;
+        const resolvedUrl = normalizeEngineUrl(
+          data.glbUrl ??
+            data.glb_url ??
+            data.modelUrl ??
+            data.model_url ??
+            data.output_glb ??
+            data.glb,
+        );
+
+        if (resolvedUrl) {
+          if (activeModel?.glbUrl?.startsWith("blob:")) {
+            URL.revokeObjectURL(activeModel.glbUrl);
+          }
+          setActiveModel({
+            name: data.name || data.title || file.name.replace(/\.[^/.]+$/, ""),
+            glbUrl: resolvedUrl,
+            generationTime: data.generationTime ?? data.generation_time,
+            fileSize: data.fileSize ?? data.file_size ?? file.size,
+            vertexCount: data.vertexCount ?? data.vertex_count,
+            faceCount: data.faceCount ?? data.face_count,
+          });
+          setStatusMessage(null);
+          await loadGenerations();
+        } else {
+          setStatusMessage(
+            data.message ||
+              data.detail ||
+              `Imported scan "${file.name}". Select or inspect the output mesh in the viewport.`,
+          );
+        }
+      } finally {
+        setIsImportingScan(false);
+      }
+    },
+    [activeModel?.glbUrl, loadGenerations, prompt, quality, uploadedPreviewUrl],
+  );
+
   const handleFileUpload = (file: File) => {
+    if (isScanFileName(file.name)) {
+      void handleScanImport(file);
+      return;
+    }
+
     if (uploadedPreviewUrl?.startsWith("blob:")) {
       URL.revokeObjectURL(uploadedPreviewUrl);
     }
     const objectUrl = URL.createObjectURL(file);
+    setUploadedFile(file);
     setUploadedPreviewUrl(objectUrl);
     setUploadedFileName(file.name);
     setStatusMessage(`Loaded reference: ${file.name}`);
@@ -216,6 +300,7 @@ export function StudioDashboard() {
     if (uploadedPreviewUrl?.startsWith("blob:")) {
       URL.revokeObjectURL(uploadedPreviewUrl);
     }
+    setUploadedFile(null);
     setUploadedPreviewUrl(null);
     setUploadedFileName(null);
   };
@@ -252,6 +337,11 @@ export function StudioDashboard() {
   };
 
   const handleGenerate = async () => {
+    if (uploadedFile && isScanFileName(uploadedFile.name)) {
+      await handleScanImport(uploadedFile);
+      return;
+    }
+
     setIsGenerating(true);
     setStatusMessage(
       `Preparing ${generationMode === "hd" ? "HD Model" : "Smart Mesh"} (${quality}) with ${aiModel}...`,
@@ -399,6 +489,10 @@ export function StudioDashboard() {
           uploadedFileName={uploadedFileName}
           onFileUpload={handleFileUpload}
           onClearUpload={handleClearUpload}
+          onScanImport={(file) => {
+            void handleScanImport(file);
+          }}
+          isImportingScan={isImportingScan}
           generateInParts={generateInParts}
           onToggleGenerateInParts={setGenerateInParts}
           highResTexture={highResTexture}

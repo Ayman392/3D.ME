@@ -12,6 +12,8 @@ import {
   IconTypography,
   IconLayersSubtract,
   IconWand,
+  IconScan,
+  Icon3dCubeSphere,
   IconX,
   IconCpu,
   IconRulerMeasure,
@@ -30,6 +32,12 @@ export type StudioToolId =
 
 export type GenerationMode = "hd" | "smart";
 export type QualityTier = "Draft" | "Standard" | "High";
+export type GeneratorInputTab =
+  | "image"
+  | "text"
+  | "multiview"
+  | "refine"
+  | "scan";
 
 export interface GeneratorPanelProps {
   activeTool: StudioToolId;
@@ -43,6 +51,8 @@ export interface GeneratorPanelProps {
   uploadedFileName: string | null;
   onFileUpload: (file: File) => void;
   onClearUpload: () => void;
+  onScanImport?: (file: File) => void;
+  isImportingScan?: boolean;
   generateInParts: boolean;
   onToggleGenerateInParts: (v: boolean) => void;
   highResTexture: boolean;
@@ -59,7 +69,7 @@ export interface GeneratorPanelProps {
 }
 
 const INPUT_TABS: Array<{
-  id: "image" | "text" | "multiview" | "refine";
+  id: GeneratorInputTab;
   icon: React.ComponentType<IconProps>;
   label: string;
 }> = [
@@ -67,7 +77,15 @@ const INPUT_TABS: Array<{
   { id: "multiview", icon: IconLayersSubtract, label: "Multi" },
   { id: "text", icon: IconTypography, label: "Text" },
   { id: "refine", icon: IconWand, label: "Prompt" },
+  { id: "scan", icon: IconScan, label: "Import Scan" },
 ];
+
+const SCAN_EXTENSIONS = [".ply", ".obj", ".stl", ".glb", ".gltf"];
+
+function isScanFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return SCAN_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
 
 const glassCard =
   "rounded-2xl border border-white/80 bg-white/60 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_24px_-12px_rgba(0,40,90,0.14)] backdrop-blur-md dark:border-white/12 dark:bg-white/[0.05] dark:shadow-none";
@@ -90,6 +108,8 @@ export function GeneratorPanel({
   uploadedFileName,
   onFileUpload,
   onClearUpload,
+  onScanImport,
+  isImportingScan = false,
   generateInParts,
   onToggleGenerateInParts,
   highResTexture,
@@ -104,13 +124,12 @@ export function GeneratorPanel({
   onOpenFitTest,
 }: GeneratorPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [inputTab, setInputTab] = useState<
-    "image" | "text" | "multiview" | "refine"
-  >("image");
+  const scanInputRef = useRef<HTMLInputElement | null>(null);
+  const [inputTab, setInputTab] = useState<GeneratorInputTab>("image");
   const [isDragging, setIsDragging] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const handleDrop = (e: React.DragEvent) => {
+  const handleImageDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
@@ -118,6 +137,26 @@ export function GeneratorPanel({
       onFileUpload(file);
     }
   };
+
+  const handleScanFile = (file: File) => {
+    if (!isScanFile(file)) return;
+    if (onScanImport) {
+      onScanImport(file);
+    } else {
+      onFileUpload(file);
+    }
+  };
+
+  const handleScanDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && isScanFile(file)) {
+      handleScanFile(file);
+    }
+  };
+
+  const isBusy = isGenerating || isImportingScan;
 
   return (
     <section className="flex w-[320px] shrink-0 flex-col overflow-y-auto rounded-3xl border border-white/80 bg-[#DCEBF5]/75 p-3.5 text-[#0B132B] shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_16px_40px_-16px_rgba(0,40,90,0.2)] backdrop-blur-xl dark:border-white/12 dark:bg-[#0A1228]/75 dark:text-[#F1F7FF] dark:shadow-none">
@@ -133,11 +172,15 @@ export function GeneratorPanel({
               <IconPlus size={14} stroke={2.3} />
             </motion.span>
             <h2 className="font-mono text-sm font-semibold tracking-tight">
-              {activeTool === "cad" ? "CAD & Precision Fit" : "Generate Model"}
+              {inputTab === "scan"
+                ? "Import 3D Scan"
+                : activeTool === "cad"
+                  ? "CAD & Precision Fit"
+                  : "Generate Model"}
             </h2>
           </div>
           <span className="rounded-full border border-white/80 bg-white/70 px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#0077CC] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#5CC8FF]">
-            {quality}
+            {inputTab === "scan" ? "Scan" : quality}
           </span>
         </div>
 
@@ -220,7 +263,7 @@ export function GeneratorPanel({
 
         {/* Input Mode Strip + Dropzone */}
         <div className={`${glassCard} space-y-2.5 p-2.5`}>
-          <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/75 bg-white/55 p-1 dark:border-white/10 dark:bg-[#0B132B]/50">
+          <div className="grid grid-cols-5 gap-1 rounded-xl border border-white/75 bg-white/55 p-1 dark:border-white/10 dark:bg-[#0B132B]/50">
             {INPUT_TABS.map((tab) => {
               const Icon = tab.icon;
               const active = inputTab === tab.id;
@@ -231,7 +274,10 @@ export function GeneratorPanel({
                   title={tab.label}
                   whileHover={{ y: -1 }}
                   whileTap={{ scale: 0.92 }}
-                  onClick={() => setInputTab(tab.id)}
+                  onClick={() => {
+                    setIsDragging(false);
+                    setInputTab(tab.id);
+                  }}
                   className="group flex items-center justify-center rounded-lg py-1"
                 >
                   <motion.span
@@ -256,6 +302,52 @@ export function GeneratorPanel({
               placeholder="Describe your 3D object, enclosure, or prop..."
               className="w-full resize-none rounded-xl border border-white/80 bg-white/75 p-2.5 font-mono text-xs text-[#0B132B] placeholder:text-[#0B132B]/40 focus:border-[#00A2FF]/60 focus:ring-2 focus:ring-[#00A2FF]/20 focus:outline-none dark:border-white/12 dark:bg-white/[0.06] dark:text-[#F1F7FF] dark:placeholder:text-white/35"
             />
+          ) : inputTab === "scan" ? (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleScanDrop}
+              onClick={() => scanInputRef.current?.click()}
+              className={`group relative flex h-44 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-3 text-center transition ${
+                isDragging
+                  ? "border-[#00A2FF] bg-[#00A2FF]/15"
+                  : "border-[#00A2FF]/45 bg-white/45 hover:border-[#00A2FF] hover:bg-white/65 dark:border-white/15 dark:bg-white/[0.03] dark:hover:border-[#00A2FF]/60"
+              }`}
+            >
+              <input
+                ref={scanInputRef}
+                type="file"
+                accept=".ply,.obj,.stl,.glb,.gltf"
+                className="hidden"
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleScanFile(file);
+                }}
+              />
+
+              <motion.span
+                whileHover={{ scale: 1.14, y: -2 }}
+                transition={{ type: "spring", stiffness: 420, damping: 22 }}
+                className={`mb-2 p-2 ${idleIconBadge} group-hover:bg-[#00A2FF] group-hover:text-white`}
+              >
+                <Icon3dCubeSphere size={18} stroke={2.1} />
+              </motion.span>
+              <p className="font-mono text-xs font-semibold">
+                {uploadedFileName &&
+                isScanFile({ name: uploadedFileName } as File)
+                  ? uploadedFileName
+                  : isImportingScan
+                    ? "Importing Scan..."
+                    : "Import 3D Scan"}
+              </p>
+              <p className="mt-0.5 font-mono text-[11px] opacity-60">
+                PLY, OBJ, STL, GLB, or GLTF
+              </p>
+            </div>
           ) : (
             <div
               onDragOver={(e) => {
@@ -263,7 +355,7 @@ export function GeneratorPanel({
                 setIsDragging(true);
               }}
               onDragLeave={() => setIsDragging(false)}
-              onDrop={handleDrop}
+              onDrop={handleImageDrop}
               onClick={() =>
                 !uploadedPreviewUrl && fileInputRef.current?.click()
               }
@@ -479,14 +571,14 @@ export function GeneratorPanel({
         >
           <Button
             type="button"
-            disabled={isGenerating}
+            disabled={isBusy}
             onClick={onGenerate}
             className="h-10 w-full gap-2 rounded-full bg-[#0B132B] px-4 font-mono text-xs font-semibold text-[#F1F7FF] shadow-[0_10px_24px_-8px_rgba(0,40,90,0.45)] hover:bg-[#162244] disabled:opacity-60 dark:bg-[#F1F7FF] dark:text-[#0B132B] dark:hover:bg-white"
           >
             <motion.span
-              animate={isGenerating ? { rotate: 360 } : { rotate: 0 }}
+              animate={isBusy ? { rotate: 360 } : { rotate: 0 }}
               transition={
-                isGenerating
+                isBusy
                   ? { repeat: Infinity, duration: 1.3, ease: "linear" }
                   : { duration: 0.2 }
               }
@@ -494,7 +586,15 @@ export function GeneratorPanel({
             >
               <IconSparkles size={13} stroke={2.2} />
             </motion.span>
-            <span>{isGenerating ? "Generating..." : "Generate"}</span>
+            <span>
+              {isImportingScan
+                ? "Importing Scan..."
+                : isGenerating
+                  ? "Generating..."
+                  : inputTab === "scan"
+                    ? "Import Scan"
+                    : "Generate"}
+            </span>
           </Button>
         </motion.div>
       </div>

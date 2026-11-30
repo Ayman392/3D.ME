@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import AppSidebar from "@/components/layout/AppSidebar";
 import ModelViewer from "@/components/viewer/ModelViewer";
-import { createClient } from "@/lib/supabase/client";
+import { createClient } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -93,6 +94,21 @@ interface CleanedScanData {
   warning: string;
 }
 
+interface LocalHistoryRecord {
+  id: string;
+  name: string;
+  source_type: "image" | "scan";
+  source_image_preview?: string;
+  glb_url: string;
+  status: string;
+  quality?: string;
+  generation_time?: number;
+  file_size: number;
+  vertex_count: number;
+  face_count: number;
+  created_at: string;
+}
+
 const glassCard =
   "rounded-2xl border border-white/80 bg-white/60 p-3.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_24px_-12px_rgba(0,40,90,0.16)] backdrop-blur-md dark:border-white/12 dark:bg-white/[0.05] dark:shadow-none";
 
@@ -105,8 +121,35 @@ const primaryBtn =
 const secondaryBtn =
   "rounded-xl border border-white/80 bg-white/75 font-mono text-xs text-[#0B132B] shadow-xs hover:bg-white hover:text-[#0B132B] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#F1F7FF] dark:hover:bg-white/[0.12] dark:hover:text-[#F1F7FF]";
 
+function appendHistoryRecord(record: LocalHistoryRecord) {
+  try {
+    const raw =
+      window.localStorage.getItem("3dme_history") ||
+      window.localStorage.getItem("meshforge_history") ||
+      "[]";
+    const parsed: unknown = JSON.parse(raw);
+    const existing = Array.isArray(parsed)
+      ? (parsed as LocalHistoryRecord[])
+      : [];
+    window.localStorage.setItem(
+      "3dme_history",
+      JSON.stringify([record, ...existing].slice(0, 50)),
+    );
+  } catch {
+    // Ignore storage quota or serialization errors
+  }
+}
+
+function triggerFileDownload(url: string, filename: string) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
 export default function DashboardPage() {
-  // Dashboard mode: "image" or "scan"
   const [dashboardMode, setDashboardMode] = useState<"image" | "scan">("image");
 
   // Image -> 3D State
@@ -163,6 +206,23 @@ export default function DashboardPage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scanFileInputRef = useRef<HTMLInputElement>(null);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    previewUrlRef.current = imageMeta?.previewUrl ?? null;
+  }, [imageMeta?.previewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+      }
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
 
   const handleFileSelection = (file: File) => {
     if (!file) return;
@@ -173,6 +233,10 @@ export default function DashboardPage() {
         "Unsupported file type. Please upload a PNG, JPG, JPEG, or WEBP image.",
       );
       return;
+    }
+
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
     }
 
     setErrorMessage(null);
@@ -189,6 +253,7 @@ export default function DashboardPage() {
       });
     };
     img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
       setErrorMessage(
         "Could not parse image file. Please choose another image.",
       );
@@ -245,23 +310,22 @@ export default function DashboardPage() {
       });
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
         throw new Error(err.detail || "Failed to import 3D scan.");
       }
 
-      const data = await res.json();
+      const data = (await res.json()) as Omit<
+        ScanData,
+        "glb_url" | "download_url"
+      > & {
+        glb_url: string;
+        download_url: string;
+      };
+
       const scanData: ScanData = {
-        id: data.id,
-        name: data.name,
-        tag: data.tag,
+        ...data,
         glb_url: `/api/engine${data.glb_url}`,
         download_url: `/api/engine${data.download_url}`,
-        file_size: data.file_size,
-        stats: data.stats,
-        units_suspected: data.units_suspected,
-        suggested_scale_factor: data.suggested_scale_factor,
-        unit_hint: data.unit_hint,
-        warning: data.warning,
       };
 
       setImportedScan(scanData);
@@ -271,7 +335,7 @@ export default function DashboardPage() {
       setUnitsConfirmed(data.units_suspected === "millimeters");
       setTargetTriangles(Math.max(500, Math.floor(data.stats.triangles * 0.5)));
 
-      const localRecord = {
+      appendHistoryRecord({
         id: scanData.id,
         name: scanData.name.replace(/\.[^/.]+$/, ""),
         source_type: "scan",
@@ -281,17 +345,7 @@ export default function DashboardPage() {
         vertex_count: scanData.stats.vertices,
         face_count: scanData.stats.triangles,
         created_at: new Date().toISOString(),
-      };
-      const existingHistory = JSON.parse(
-        localStorage.getItem("3dme_history") ||
-          localStorage.getItem("meshforge_history") ||
-          "[]",
-      );
-      existingHistory.unshift(localRecord);
-      localStorage.setItem(
-        "3dme_history",
-        JSON.stringify(existingHistory.slice(0, 50)),
-      );
+      });
     } catch (err: unknown) {
       setScanError(
         err instanceof Error ? err.message : "Failed to import 3D file.",
@@ -305,7 +359,7 @@ export default function DashboardPage() {
     e.preventDefault();
     setIsScanDragging(false);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleScanSelection(e.dataTransfer.files[0]);
+      void handleScanSelection(e.dataTransfer.files[0]);
     }
   };
 
@@ -324,28 +378,32 @@ export default function DashboardPage() {
           floating_threshold_pct: floatingThreshold,
           fill_holes: fillHoles,
           center_and_ground: centerAndGround,
-          decimate: decimate,
+          decimate,
           target_triangles: decimate ? targetTriangles : undefined,
         }),
       });
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
         throw new Error(err.detail || "Cleanup failed.");
       }
 
-      const data = await res.json();
+      const data = (await res.json()) as Omit<
+        CleanedScanData,
+        "glb_url" | "stl_url" | "obj_url" | "download_url"
+      > & {
+        glb_url: string;
+        stl_url: string;
+        obj_url: string;
+        download_url: string;
+      };
+
       setCleanedScan({
-        cleaned_id: data.cleaned_id,
+        ...data,
         glb_url: `/api/engine${data.glb_url}`,
         stl_url: `/api/engine${data.stl_url}`,
         obj_url: `/api/engine${data.obj_url}`,
         download_url: `/api/engine${data.download_url}`,
-        file_size: data.file_size,
-        before_stats: data.before_stats,
-        after_stats: data.after_stats,
-        changes: data.changes,
-        warning: data.warning,
       });
       setScanViewerMode("after");
     } catch (err: unknown) {
@@ -377,11 +435,20 @@ export default function DashboardPage() {
       });
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
         throw new Error(err.detail || "Failed to scale units.");
       }
 
-      const data = await res.json();
+      const data = (await res.json()) as {
+        scaled_model_id: string;
+        glb_url: string;
+        dimensions: { length: number; width: number; height: number };
+        scale_factor: number;
+        axis: string;
+        target_length_mm: number;
+        warning: string;
+      };
+
       setScaledScanResult({
         scaledModelId: data.scaled_model_id,
         glbUrl: `/api/engine${data.glb_url}`,
@@ -405,7 +472,7 @@ export default function DashboardPage() {
   const handleScaleScanByAxis = async () => {
     if (!importedScan) return;
     const len = parseFloat(scanTargetLength);
-    if (isNaN(len) || len <= 0) {
+    if (Number.isNaN(len) || len <= 0) {
       setScanError("Please enter a target length greater than 0 mm.");
       return;
     }
@@ -428,11 +495,20 @@ export default function DashboardPage() {
       });
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
         throw new Error(err.detail || "Failed to scale model.");
       }
 
-      const data = await res.json();
+      const data = (await res.json()) as {
+        scaled_model_id: string;
+        glb_url: string;
+        dimensions: { length: number; width: number; height: number };
+        scale_factor: number;
+        axis: string;
+        target_length_mm: number;
+        warning: string;
+      };
+
       setScaledScanResult({
         scaledModelId: data.scaled_model_id,
         glbUrl: `/api/engine${data.glb_url}`,
@@ -454,17 +530,13 @@ export default function DashboardPage() {
     }
   };
 
-  const handleDownloadFormat = (url: string, filename: string) => {
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
   const startGeneration = async () => {
     if (!imageMeta) return;
+
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
 
     setIsGenerating(true);
     setProgress(5);
@@ -486,24 +558,40 @@ export default function DashboardPage() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
+        const errorData = (await response.json().catch(() => ({}))) as {
+          detail?: string;
+        };
         throw new Error(errorData.detail || "Failed to start 3D generation.");
       }
 
-      const jobData = await response.json();
+      const jobData = (await response.json()) as { job_id: string };
       const jobId = jobData.job_id;
 
-      const pollInterval = setInterval(async () => {
+      pollIntervalRef.current = setInterval(async () => {
         try {
           const res = await fetch(`/api/engine/jobs/${jobId}`);
           if (!res.ok) return;
 
-          const job = await res.json();
+          const job = (await res.json()) as {
+            status: string;
+            progress?: number;
+            message?: string;
+            glb_url?: string;
+            generation_time?: number;
+            file_size?: number;
+            vertex_count?: number;
+            face_count?: number;
+            error?: string;
+          };
+
           setProgress(job.progress || 10);
           setStatusMessage(job.message || "Generating 3D mesh...");
 
-          if (job.status === "completed") {
-            clearInterval(pollInterval);
+          if (job.status === "completed" && job.glb_url) {
+            if (pollIntervalRef.current) {
+              clearInterval(pollIntervalRef.current);
+              pollIntervalRef.current = null;
+            }
             const fullGlbUrl = `/api/engine${job.glb_url}`;
 
             const result: GenerationResult = {
@@ -521,7 +609,10 @@ export default function DashboardPage() {
 
             await recordGenerationInSupabase(result, imageMeta);
           } else if (job.status === "failed") {
-            clearInterval(pollInterval);
+            if (pollIntervalRef.current) {
+              clearInterval(pollIntervalRef.current);
+              pollIntervalRef.current = null;
+            }
             setIsGenerating(false);
             setErrorMessage(job.error || "3D generation failed.");
           }
@@ -589,7 +680,7 @@ export default function DashboardPage() {
         console.warn("Supabase record skipped:", supaErr);
       }
 
-      const localRecord = {
+      appendHistoryRecord({
         id: result.jobId,
         name: meta.name.replace(/\.[^/.]+$/, ""),
         source_type: "image",
@@ -602,18 +693,7 @@ export default function DashboardPage() {
         vertex_count: result.vertexCount,
         face_count: result.faceCount,
         created_at: new Date().toISOString(),
-      };
-
-      const existingHistory = JSON.parse(
-        localStorage.getItem("3dme_history") ||
-          localStorage.getItem("meshforge_history") ||
-          "[]",
-      );
-      existingHistory.unshift(localRecord);
-      localStorage.setItem(
-        "3dme_history",
-        JSON.stringify(existingHistory.slice(0, 50)),
-      );
+      });
     } catch (err) {
       console.warn("Could not save to Supabase or localStorage:", err);
     }
@@ -621,18 +701,16 @@ export default function DashboardPage() {
 
   const handleDownload = () => {
     if (!generationResult) return;
-    const a = document.createElement("a");
-    a.href = `/api/engine/download/${generationResult.jobId}`;
-    a.download = `${imageMeta?.name.replace(/\.[^/.]+$/, "") || "model"}.glb`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    triggerFileDownload(
+      `/api/engine/download/${generationResult.jobId}`,
+      `${imageMeta?.name.replace(/\.[^/.]+$/, "") || "model"}.glb`,
+    );
   };
 
   const handleScaleModel = async () => {
     if (!generationResult) return;
     const len = parseFloat(targetLength);
-    if (isNaN(len) || len <= 0) {
+    if (Number.isNaN(len) || len <= 0) {
       setScaleError("Please enter a target length greater than 0 mm.");
       return;
     }
@@ -649,10 +727,18 @@ export default function DashboardPage() {
         }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
         throw new Error(err.detail || "Failed to scale model");
       }
-      const data = await res.json();
+      const data = (await res.json()) as {
+        scaled_model_id: string;
+        glb_url: string;
+        dimensions: { length: number; width: number; height: number };
+        scale_factor: number;
+        axis: string;
+        target_length_mm: number;
+        warning: string;
+      };
       setScaledResult({
         scaledModelId: data.scaled_model_id,
         glbUrl: `/api/engine${data.glb_url}`,
@@ -676,20 +762,17 @@ export default function DashboardPage() {
 
   const handleDownloadScaled = () => {
     if (!scaledResult) return;
-    const a = document.createElement("a");
-    a.href = scaledResult.glbUrl;
-    a.download = `${imageMeta?.name.replace(/\.[^/.]+$/, "") || "model"}_scaled_${scaledResult.targetLengthMm}mm.glb`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    triggerFileDownload(
+      scaledResult.glbUrl,
+      `${imageMeta?.name.replace(/\.[^/.]+$/, "") || "model"}_scaled_${scaledResult.targetLengthMm}mm.glb`,
+    );
   };
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background font-sans text-foreground">
       <AppSidebar />
 
-      {/* Main Workspace */}
-      <main className="flex h-full flex-1 flex-col overflow-hidden">
+      <main className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         {/* Workspace Top Bar */}
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/75 bg-white/50 px-6 backdrop-blur-xl dark:border-white/10 dark:bg-[#0A1228]/55">
           <div className="flex items-center gap-4">
@@ -703,242 +786,893 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => setDashboardMode("image")}
-                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 font-mono text-xs transition-all ${
+                className={`relative flex items-center gap-1.5 rounded-full px-3.5 py-1 font-mono text-xs transition-colors ${
                   dashboardMode === "image"
-                    ? "bg-white font-semibold text-[#0B132B] shadow-[0_2px_10px_rgba(0,40,90,0.12)] dark:bg-[#F1F7FF] dark:text-[#0B132B]"
+                    ? "font-semibold text-[#0B132B]"
                     : "text-[#0B132B]/60 hover:text-[#0B132B] dark:text-white/60 dark:hover:text-white"
                 }`}
               >
-                <FileImage className="size-3.5" />
-                <span>Image → 3D</span>
+                {dashboardMode === "image" && (
+                  <motion.span
+                    layoutId="dashboard-mode-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 30 }}
+                    className="absolute inset-0 rounded-full bg-white shadow-[0_2px_10px_rgba(0,40,90,0.12)] dark:bg-[#F1F7FF]"
+                  />
+                )}
+                <FileImage className="relative z-10 size-3.5" />
+                <span className="relative z-10">Image → 3D</span>
               </button>
               <button
                 type="button"
                 onClick={() => setDashboardMode("scan")}
-                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 font-mono text-xs transition-all ${
+                className={`relative flex items-center gap-1.5 rounded-full px-3.5 py-1 font-mono text-xs transition-colors ${
                   dashboardMode === "scan"
-                    ? "bg-white font-semibold text-[#0B132B] shadow-[0_2px_10px_rgba(0,40,90,0.12)] dark:bg-[#F1F7FF] dark:text-[#0B132B]"
+                    ? "font-semibold text-[#0B132B]"
                     : "text-[#0B132B]/60 hover:text-[#0B132B] dark:text-white/60 dark:hover:text-white"
                 }`}
               >
-                <Layers className="size-3.5" />
-                <span>Import Scan</span>
+                {dashboardMode === "scan" && (
+                  <motion.span
+                    layoutId="dashboard-mode-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 30 }}
+                    className="absolute inset-0 rounded-full bg-white shadow-[0_2px_10px_rgba(0,40,90,0.12)] dark:bg-[#F1F7FF]"
+                  />
+                )}
+                <Layers className="relative z-10 size-3.5" />
+                <span className="relative z-10">Import Scan</span>
               </button>
             </div>
           </div>
         </header>
 
         {/* Content Area: Split between controls & 3D Viewer */}
-        <div className="flex flex-1 overflow-hidden">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Left Panel: Controls */}
           <div className="flex w-[430px] shrink-0 flex-col justify-between overflow-y-auto border-r border-white/75 bg-white/40 p-5 backdrop-blur-xl dark:border-white/10 dark:bg-[#0A1228]/45">
-            {dashboardMode === "image" ? (
-              /* =================== IMAGE TO 3D MODE =================== */
-              <div className="space-y-5">
-                {/* Upload Card */}
-                <div>
-                  <Label className="mb-2 block font-mono text-[11px] font-semibold tracking-wider text-[#0B132B]/65 uppercase dark:text-[#F1F7FF]/65">
-                    Input Image
-                  </Label>
+            <AnimatePresence mode="wait" initial={false}>
+              {dashboardMode === "image" ? (
+                <motion.div
+                  key="image-mode"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.16 }}
+                  className="space-y-5"
+                >
+                  {/* Upload Card */}
+                  <div>
+                    <Label className="mb-2 block font-mono text-[11px] font-semibold tracking-wider text-[#0B132B]/65 uppercase dark:text-[#F1F7FF]/65">
+                      Input Image
+                    </Label>
 
-                  {!imageMeta ? (
-                    <div
-                      onDrop={handleDrop}
-                      onDragOver={handleDragOver}
-                      onDragLeave={handleDragLeave}
-                      onClick={() => fileInputRef.current?.click()}
-                      className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-all ${
-                        isDragging
-                          ? "border-[#00A2FF] bg-[#00A2FF]/10"
-                          : "border-[#0B132B]/15 bg-white/55 hover:border-[#00A2FF]/50 hover:bg-white/75 dark:border-white/15 dark:bg-white/[0.04] dark:hover:border-[#00A2FF]/50 dark:hover:bg-white/[0.08]"
-                      }`}
-                    >
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/jpg,image/webp"
-                        className="hidden"
-                        onChange={(e) => {
-                          if (e.target.files && e.target.files[0]) {
-                            handleFileSelection(e.target.files[0]);
-                          }
-                        }}
-                      />
-                      <div className="mb-3 flex size-10 items-center justify-center rounded-full border border-[#00A2FF]/25 bg-[#00A2FF]/12 text-[#00A2FF]">
-                        <UploadCloud className="size-5" />
-                      </div>
-                      <p className="mb-1 text-xs font-medium text-[#0B132B] dark:text-[#F1F7FF]">
-                        Drag and drop your image here
-                      </p>
-                      <p className="mb-3 font-mono text-[11px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
-                        PNG, JPG, JPEG, or WEBP (up to 25MB)
-                      </p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className={secondaryBtn}
-                      >
-                        Browse files
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className={`${glassCard} space-y-3`}>
-                      <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border border-white/70 bg-[#DCEBF5]/50 dark:border-white/10 dark:bg-[#0B132B]/70">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={imageMeta.previewUrl}
-                          alt="Preview"
-                          className="max-h-full max-w-full object-contain"
-                        />
-                      </div>
-
-                      <div className="space-y-1 font-mono text-xs">
-                        <div className="flex justify-between">
-                          <span className="text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
-                            File:
-                          </span>
-                          <span className="max-w-[220px] truncate font-medium text-[#0B132B] dark:text-[#F1F7FF]">
-                            {imageMeta.name}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
-                            Dimensions:
-                          </span>
-                          <span>
-                            {imageMeta.width} × {imageMeta.height} px
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
-                            Size:
-                          </span>
-                          <span>{(imageMeta.size / 1024).toFixed(1)} KB</span>
-                        </div>
-                      </div>
-
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isGenerating}
+                    {!imageMeta ? (
+                      <div
+                        onDrop={handleDrop}
+                        onDragOver={handleDragOver}
+                        onDragLeave={handleDragLeave}
                         onClick={() => fileInputRef.current?.click()}
-                        className={`w-full gap-1.5 ${secondaryBtn}`}
-                      >
-                        <RefreshCw className="size-3.5" />
-                        <span>Replace Image</span>
-                      </Button>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/jpg,image/webp"
-                        className="hidden"
-                        onChange={(e) => {
-                          if (e.target.files && e.target.files[0]) {
-                            handleFileSelection(e.target.files[0]);
-                          }
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Generation Controls */}
-                <div className="space-y-2.5">
-                  <Label className="block font-mono text-[11px] font-semibold tracking-wider text-[#0B132B]/65 uppercase dark:text-[#F1F7FF]/65">
-                    Mesh Quality
-                  </Label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(["Draft", "Standard", "High"] as const).map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        disabled={isGenerating}
-                        onClick={() => setQuality(q)}
-                        className={`rounded-xl border px-3 py-2 text-center font-mono text-xs transition-all ${
-                          quality === q
-                            ? "border-[#00A2FF]/60 bg-[#00A2FF]/12 font-semibold text-[#0077CC] shadow-xs dark:text-[#5CC8FF]"
-                            : "border-white/75 bg-white/55 text-[#0B132B]/65 hover:bg-white/80 hover:text-[#0B132B] dark:border-white/10 dark:bg-white/[0.04] dark:text-[#F1F7FF]/65 dark:hover:bg-white/[0.08] dark:hover:text-[#F1F7FF]"
+                        className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-all ${
+                          isDragging
+                            ? "border-[#00A2FF] bg-[#00A2FF]/10"
+                            : "border-[#0B132B]/15 bg-white/55 hover:border-[#00A2FF]/50 hover:bg-white/75 dark:border-white/15 dark:bg-white/[0.04] dark:hover:border-[#00A2FF]/50 dark:hover:bg-white/[0.08]"
                         }`}
                       >
-                        <div>{q}</div>
-                        <div className="text-[10px] opacity-65">
-                          {q === "Draft"
-                            ? "160 res"
-                            : q === "Standard"
-                              ? "256 res"
-                              : "320 res"}
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/jpg,image/webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            if (e.target.files && e.target.files[0]) {
+                              handleFileSelection(e.target.files[0]);
+                            }
+                          }}
+                        />
+                        <div className="mb-3 flex size-10 items-center justify-center rounded-full border border-[#00A2FF]/25 bg-[#00A2FF]/12 text-[#00A2FF]">
+                          <UploadCloud className="size-5" />
                         </div>
-                      </button>
-                    ))}
-                  </div>
-                  <p className="font-mono text-[11px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
-                    Standard (256 resolution) produces balanced geometric
-                    detail.
-                  </p>
-                </div>
-
-                {/* Error Display */}
-                {errorMessage && (
-                  <div className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/10 p-3 font-mono text-xs text-red-700 dark:text-red-300">
-                    <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                    <span>{errorMessage}</span>
-                  </div>
-                )}
-
-                {/* Progress Display */}
-                {isGenerating && (
-                  <div className={`${glassCard} space-y-2`}>
-                    <div className="flex items-center justify-between font-mono text-xs">
-                      <span className="flex items-center gap-1.5 text-[#0B132B]/80 dark:text-[#F1F7FF]/80">
-                        <Loader2 className="size-3.5 animate-spin text-[#00A2FF]" />
-                        <span>{statusMessage}</span>
-                      </span>
-                      <span className="font-semibold text-[#00A2FF]">
-                        {progress}%
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0B132B]/10 dark:bg-white/10">
-                      <div
-                        className="h-full rounded-full bg-[#00A2FF] transition-all duration-300"
-                        style={{ width: `${progress}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Scale to Real Size Tool */}
-                {generationResult && (
-                  <div className={`${glassCard} space-y-3`}>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
-                        <Ruler className="size-3.5" />
-                        <span>Scale to Real Size</span>
+                        <p className="mb-1 text-xs font-medium text-[#0B132B] dark:text-[#F1F7FF]">
+                          Drag and drop your image here
+                        </p>
+                        <p className="mb-3 font-mono text-[11px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
+                          PNG, JPG, JPEG, or WEBP (up to 25MB)
+                        </p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className={secondaryBtn}
+                        >
+                          Browse files
+                        </Button>
                       </div>
-                      {scaledResult && (
-                        <span className="rounded-full border border-[#00A2FF]/30 bg-[#00A2FF]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
-                          {scaledResult.scaleFactor}x
+                    ) : (
+                      <div className={`${glassCard} space-y-3`}>
+                        <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border border-white/70 bg-[#DCEBF5]/50 dark:border-white/10 dark:bg-[#0B132B]/70">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={imageMeta.previewUrl}
+                            alt="Preview"
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        </div>
+
+                        <div className="space-y-1 font-mono text-xs">
+                          <div className="flex justify-between">
+                            <span className="text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
+                              File:
+                            </span>
+                            <span className="max-w-[220px] truncate font-medium text-[#0B132B] dark:text-[#F1F7FF]">
+                              {imageMeta.name}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
+                              Dimensions:
+                            </span>
+                            <span>
+                              {imageMeta.width} × {imageMeta.height} px
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
+                              Size:
+                            </span>
+                            <span>{(imageMeta.size / 1024).toFixed(1)} KB</span>
+                          </div>
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isGenerating}
+                          onClick={() => fileInputRef.current?.click()}
+                          className={`w-full gap-1.5 ${secondaryBtn}`}
+                        >
+                          <RefreshCw className="size-3.5" />
+                          <span>Replace Image</span>
+                        </Button>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/jpg,image/webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            if (e.target.files && e.target.files[0]) {
+                              handleFileSelection(e.target.files[0]);
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Generation Controls */}
+                  <div className="space-y-2.5">
+                    <Label className="block font-mono text-[11px] font-semibold tracking-wider text-[#0B132B]/65 uppercase dark:text-[#F1F7FF]/65">
+                      Mesh Quality
+                    </Label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(["Draft", "Standard", "High"] as const).map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          disabled={isGenerating}
+                          onClick={() => setQuality(q)}
+                          className={`rounded-xl border px-3 py-2 text-center font-mono text-xs transition-all ${
+                            quality === q
+                              ? "border-[#00A2FF]/60 bg-[#00A2FF]/12 font-semibold text-[#0077CC] shadow-xs dark:text-[#5CC8FF]"
+                              : "border-white/75 bg-white/55 text-[#0B132B]/65 hover:bg-white/80 hover:text-[#0B132B] dark:border-white/10 dark:bg-white/[0.04] dark:text-[#F1F7FF]/65 dark:hover:bg-white/[0.08] dark:hover:text-[#F1F7FF]"
+                          }`}
+                        >
+                          <div>{q}</div>
+                          <div className="text-[10px] opacity-65">
+                            {q === "Draft"
+                              ? "160 res"
+                              : q === "Standard"
+                                ? "256 res"
+                                : "320 res"}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="font-mono text-[11px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
+                      Standard (256 resolution) produces balanced geometric
+                      detail.
+                    </p>
+                  </div>
+
+                  {/* Error Display */}
+                  {errorMessage && (
+                    <div className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/10 p-3 font-mono text-xs text-red-700 dark:text-red-300">
+                      <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                      <span>{errorMessage}</span>
+                    </div>
+                  )}
+
+                  {/* Progress Display */}
+                  {isGenerating && (
+                    <div className={`${glassCard} space-y-2`}>
+                      <div className="flex items-center justify-between font-mono text-xs">
+                        <span className="flex items-center gap-1.5 text-[#0B132B]/80 dark:text-[#F1F7FF]/80">
+                          <Loader2 className="size-3.5 animate-spin text-[#00A2FF]" />
+                          <span>{statusMessage}</span>
                         </span>
+                        <span className="font-semibold text-[#00A2FF]">
+                          {progress}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0B132B]/10 dark:bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-[#00A2FF] transition-all duration-300"
+                          style={{ width: `${progress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Scale to Real Size Tool */}
+                  {generationResult && (
+                    <div className={`${glassCard} space-y-3`}>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
+                          <Ruler className="size-3.5" />
+                          <span>Scale to Real Size</span>
+                        </div>
+                        {scaledResult && (
+                          <span className="rounded-full border border-[#00A2FF]/30 bg-[#00A2FF]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
+                            {scaledResult.scaleFactor}x
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="font-mono text-[11px] text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
+                        Pick an axis and specify measured real-world
+                        millimeters:
+                      </p>
+
+                      <div className="space-y-1.5">
+                        <Label className="font-mono text-[10px] text-[#0B132B]/55 uppercase dark:text-[#F1F7FF]/55">
+                          Target Axis
+                        </Label>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(["x", "y", "z"] as const).map((ax) => (
+                            <button
+                              key={ax}
+                              type="button"
+                              onClick={() => setScaleAxis(ax)}
+                              className={`rounded-xl border py-1.5 font-mono text-xs transition-all ${
+                                scaleAxis === ax
+                                  ? "border-[#00A2FF]/60 bg-[#00A2FF]/12 font-semibold text-[#0077CC] dark:text-[#5CC8FF]"
+                                  : "border-white/75 bg-white/60 text-[#0B132B]/65 hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:text-[#F1F7FF]/65 dark:hover:bg-white/[0.08]"
+                              }`}
+                            >
+                              {ax.toUpperCase()} Axis
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="font-mono text-[10px] text-[#0B132B]/55 uppercase dark:text-[#F1F7FF]/55">
+                          Measured Length (mm)
+                        </Label>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            type="number"
+                            step="0.5"
+                            min="1"
+                            max="1000"
+                            value={targetLength}
+                            onChange={(e) => setTargetLength(e.target.value)}
+                            placeholder="75.0"
+                            className={`flex-1 ${glassInput}`}
+                          />
+                          <span className="font-mono text-xs text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
+                            mm
+                          </span>
+                        </div>
+                      </div>
+
+                      {scaleError && (
+                        <div className="rounded-xl border border-red-500/25 bg-red-500/10 p-2 font-mono text-[11px] text-red-700 dark:text-red-300">
+                          {scaleError}
+                        </div>
+                      )}
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={isScaling || !targetLength}
+                        onClick={() => {
+                          void handleScaleModel();
+                        }}
+                        className="h-9 w-full gap-2 rounded-xl border-[#00A2FF]/40 bg-[#00A2FF]/10 font-mono text-xs font-medium text-[#0077CC] hover:bg-[#00A2FF]/20 dark:text-[#5CC8FF]"
+                      >
+                        {isScaling ? (
+                          <>
+                            <Loader2 className="size-3.5 animate-spin" />
+                            <span>Scaling Geometry...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Ruler className="size-3.5" />
+                            <span>Apply Real Size</span>
+                          </>
+                        )}
+                      </Button>
+
+                      {scaledResult && (
+                        <div className="space-y-2.5 pt-2">
+                          <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
+                          <div className="space-y-0.5 font-mono text-[11px]">
+                            <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
+                              New Dimensions:
+                            </div>
+                            <div className="font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
+                              {scaledResult.dimensions.length} ×{" "}
+                              {scaledResult.dimensions.width} ×{" "}
+                              {scaledResult.dimensions.height} mm
+                            </div>
+                          </div>
+
+                          <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 font-mono text-[11px] leading-tight text-amber-800 dark:text-amber-300">
+                            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                            <span>{scaledResult.warning}</span>
+                          </div>
+
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleDownloadScaled}
+                            className={`w-full gap-1.5 ${secondaryBtn}`}
+                          >
+                            <Download className="size-3.5 text-[#00A2FF]" />
+                            <span>Download Scaled GLB</span>
+                          </Button>
+                        </div>
                       )}
                     </div>
+                  )}
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="scan-mode"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.16 }}
+                  className="space-y-5"
+                >
+                  <div>
+                    <Label className="mb-2 block font-mono text-[11px] font-semibold tracking-wider text-[#0B132B]/65 uppercase dark:text-[#F1F7FF]/65">
+                      3D Scan File (.glb, .gltf, .obj, .stl)
+                    </Label>
 
-                    <p className="font-mono text-[11px] text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
-                      Pick an axis and specify measured real-world millimeters:
-                    </p>
+                    {!importedScan ? (
+                      <div
+                        onDrop={handleScanDrop}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setIsScanDragging(true);
+                        }}
+                        onDragLeave={() => setIsScanDragging(false)}
+                        onClick={() => scanFileInputRef.current?.click()}
+                        className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-all ${
+                          isScanDragging
+                            ? "border-[#00A2FF] bg-[#00A2FF]/10"
+                            : "border-[#0B132B]/15 bg-white/55 hover:border-[#00A2FF]/50 hover:bg-white/75 dark:border-white/15 dark:bg-white/[0.04] dark:hover:border-[#00A2FF]/50 dark:hover:bg-white/[0.08]"
+                        }`}
+                      >
+                        <input
+                          ref={scanFileInputRef}
+                          type="file"
+                          accept=".glb,.gltf,.obj,.stl"
+                          className="hidden"
+                          onChange={(e) => {
+                            if (e.target.files && e.target.files[0]) {
+                              void handleScanSelection(e.target.files[0]);
+                            }
+                          }}
+                        />
+                        <div className="mb-3 flex size-10 items-center justify-center rounded-full border border-[#00A2FF]/25 bg-[#00A2FF]/12 text-[#00A2FF]">
+                          {isUploadingScan ? (
+                            <Loader2 className="size-5 animate-spin" />
+                          ) : (
+                            <UploadCloud className="size-5" />
+                          )}
+                        </div>
+                        <p className="mb-1 text-xs font-medium text-[#0B132B] dark:text-[#F1F7FF]">
+                          {isUploadingScan
+                            ? "Importing & parsing scan..."
+                            : "Drag and drop your 3D scan here"}
+                        </p>
+                        <p className="mb-3 font-mono text-[11px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
+                          GLB, GLTF, OBJ, or STL (up to 100MB)
+                        </p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isUploadingScan}
+                          className={secondaryBtn}
+                        >
+                          Browse scan files
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className={`${glassCard} space-y-3`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 overflow-hidden">
+                            <Box className="size-4 shrink-0 text-[#00A2FF]" />
+                            <span className="truncate font-mono text-xs font-medium text-[#0B132B] dark:text-[#F1F7FF]">
+                              {importedScan.name}
+                            </span>
+                          </div>
+                          <span className="shrink-0 font-mono text-[10px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
+                            {(importedScan.file_size / (1024 * 1024)).toFixed(
+                              1,
+                            )}{" "}
+                            MB
+                          </span>
+                        </div>
 
-                    <div className="space-y-1.5">
-                      <Label className="font-mono text-[10px] text-[#0B132B]/55 uppercase dark:text-[#F1F7FF]/55">
-                        Target Axis
-                      </Label>
+                        <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/70 bg-white/55 p-2.5 font-mono text-xs dark:border-white/10 dark:bg-[#0B132B]/50">
+                          <div>
+                            <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
+                              Vertices
+                            </div>
+                            <div className="font-semibold">
+                              {importedScan.stats.vertices.toLocaleString()}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
+                              Triangles
+                            </div>
+                            <div className="font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
+                              {importedScan.stats.triangles.toLocaleString()}
+                            </div>
+                          </div>
+                          <div className="col-span-2">
+                            <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
+                              Bounding Box (X × Y × Z)
+                            </div>
+                            <div className="text-[11px]">
+                              {importedScan.stats.bounding_box[0]} ×{" "}
+                              {importedScan.stats.bounding_box[1]} ×{" "}
+                              {importedScan.stats.bounding_box[2]} mm
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
+                              Watertight
+                            </div>
+                            <div className="mt-0.5">
+                              {importedScan.stats.watertight ? (
+                                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
+                                  Sealed
+                                </span>
+                              ) : (
+                                <span className="rounded-full border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">
+                                  Open Mesh
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
+                              Components
+                            </div>
+                            <div className="font-semibold">
+                              {importedScan.stats.loose_components}{" "}
+                              {importedScan.stats.loose_components === 1
+                                ? "piece"
+                                : "pieces"}
+                            </div>
+                          </div>
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => scanFileInputRef.current?.click()}
+                          className={`w-full gap-1.5 ${secondaryBtn}`}
+                        >
+                          <RefreshCw className="size-3.5" />
+                          <span>Upload Different Scan</span>
+                        </Button>
+                        <input
+                          ref={scanFileInputRef}
+                          type="file"
+                          accept=".glb,.gltf,.obj,.stl"
+                          className="hidden"
+                          onChange={(e) => {
+                            if (e.target.files && e.target.files[0]) {
+                              void handleScanSelection(e.target.files[0]);
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {scanError && (
+                    <div className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/10 p-3 font-mono text-xs text-red-700 dark:text-red-300">
+                      <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                      <span>{scanError}</span>
+                    </div>
+                  )}
+
+                  {importedScan &&
+                    importedScan.units_suspected !== "millimeters" &&
+                    !unitsConfirmed && (
+                      <div className="space-y-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 font-mono text-xs">
+                        <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+                          <Ruler className="size-4" />
+                          <span>
+                            {importedScan.units_suspected === "meters"
+                              ? "Suspected Meters — Scale to mm?"
+                              : "Suspected Micrometers — Scale to mm?"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-amber-900/80 dark:text-amber-200/80">
+                          {importedScan.unit_hint ||
+                            `Real scans often lack unit metadata. Model extent is ${importedScan.stats.bounding_box[0]} mm.`}
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isScalingScan}
+                          onClick={() => {
+                            void handleConfirmUnitsScale();
+                          }}
+                          className="w-full gap-1.5 rounded-full bg-amber-500 font-mono text-xs font-semibold text-[#0B132B] hover:bg-amber-400"
+                        >
+                          {isScalingScan ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Check className="size-3.5" />
+                          )}
+                          <span>
+                            Convert Units to Millimeters (
+                            {importedScan.suggested_scale_factor}x)
+                          </span>
+                        </Button>
+                      </div>
+                    )}
+
+                  {importedScan && (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 font-mono text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                      <span>
+                        Scans are surface models. Use CAD mode for parts with
+                        exact holes and mating surfaces.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Cleanup Tools Panel */}
+                  {importedScan && (
+                    <div className={`${glassCard} space-y-3.5`}>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 font-mono text-xs font-semibold tracking-wide text-[#0077CC] uppercase dark:text-[#5CC8FF]">
+                          <Wrench className="size-3.5" />
+                          <span>Mesh Cleanup Tools</span>
+                        </div>
+                        <span className="rounded-full border border-[#0B132B]/10 bg-white/70 px-2 py-0.5 font-mono text-[10px] text-[#0B132B]/60 dark:border-white/10 dark:bg-white/[0.06] dark:text-[#F1F7FF]/60">
+                          Safe Copy
+                        </span>
+                      </div>
+
+                      <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
+
+                      {/* 1. Remove Small Floating Components */}
+                      <div className="space-y-1.5">
+                        <label className="flex cursor-pointer items-center justify-between">
+                          <span className="flex items-center gap-2 font-mono text-xs">
+                            <input
+                              type="checkbox"
+                              checked={removeFloating}
+                              onChange={(e) =>
+                                setRemoveFloating(e.target.checked)
+                              }
+                              className="accent-[#00A2FF]"
+                            />
+                            <span>Remove Floating Fragments</span>
+                          </span>
+                          <span className="font-mono text-[10px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
+                            {floatingThreshold}% threshold
+                          </span>
+                        </label>
+                        {removeFloating && (
+                          <div className="space-y-1 pl-5">
+                            <input
+                              type="range"
+                              min="0.5"
+                              max="25"
+                              step="0.5"
+                              value={floatingThreshold}
+                              onChange={(e) =>
+                                setFloatingThreshold(parseFloat(e.target.value))
+                              }
+                              className="h-1 w-full cursor-pointer accent-[#00A2FF]"
+                            />
+                            <p className="font-mono text-[10px] text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
+                              Discards disconnected components with{" "}
+                              {floatingThreshold}% of primary mesh faces.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
+
+                      {/* 2. Fill Holes */}
+                      <label className="flex cursor-pointer items-center justify-between">
+                        <span className="flex items-center gap-2 font-mono text-xs">
+                          <input
+                            type="checkbox"
+                            checked={fillHoles}
+                            onChange={(e) => setFillHoles(e.target.checked)}
+                            className="accent-[#00A2FF]"
+                          />
+                          <span>Fill Small Holes</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
+                          Auto-cap
+                        </span>
+                      </label>
+
+                      <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
+
+                      {/* 3. Center and Ground */}
+                      <label className="flex cursor-pointer items-center justify-between">
+                        <span className="flex items-center gap-2 font-mono text-xs">
+                          <input
+                            type="checkbox"
+                            checked={centerAndGround}
+                            onChange={(e) =>
+                              setCenterAndGround(e.target.checked)
+                            }
+                            className="accent-[#00A2FF]"
+                          />
+                          <span>Center & Ground (Z=0)</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
+                          Print bed
+                        </span>
+                      </label>
+
+                      <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
+
+                      {/* 4. Decimate Mesh */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="flex cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={decimate}
+                              onChange={(e) => setDecimate(e.target.checked)}
+                              className="accent-[#00A2FF]"
+                            />
+                            <span className="font-mono text-xs">
+                              Decimate Triangles
+                            </span>
+                          </label>
+                          <span className="rounded-full border border-[#00A2FF]/30 bg-[#00A2FF]/10 px-2 py-0.5 font-mono text-[10px] text-[#0077CC] dark:text-[#5CC8FF]">
+                            fast_simplification
+                          </span>
+                        </div>
+
+                        {decimate && (
+                          <div className="space-y-2 pl-5">
+                            <div className="flex items-center justify-between font-mono text-xs">
+                              <span className="text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
+                                Target Triangles:
+                              </span>
+                              <Input
+                                type="number"
+                                min="100"
+                                max={importedScan.stats.triangles}
+                                step="500"
+                                value={targetTriangles}
+                                onChange={(e) =>
+                                  setTargetTriangles(
+                                    Math.max(
+                                      100,
+                                      parseInt(e.target.value, 10) || 100,
+                                    ),
+                                  )
+                                }
+                                className={`h-8 w-28 text-right ${glassInput}`}
+                              />
+                            </div>
+                            <input
+                              type="range"
+                              min="200"
+                              max={importedScan.stats.triangles}
+                              step="200"
+                              value={targetTriangles}
+                              onChange={(e) =>
+                                setTargetTriangles(parseInt(e.target.value, 10))
+                              }
+                              className="h-1 w-full cursor-pointer accent-[#00A2FF]"
+                            />
+                            <div className="flex justify-between font-mono text-[11px] font-medium text-[#0077CC] dark:text-[#5CC8FF]">
+                              <span>
+                                Target: {targetTriangles.toLocaleString()} tris
+                              </span>
+                              <span>
+                                {Math.max(
+                                  0,
+                                  Math.round(
+                                    (1 -
+                                      targetTriangles /
+                                        importedScan.stats.triangles) *
+                                      100,
+                                  ),
+                                )}
+                                % reduction
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <Button
+                        type="button"
+                        disabled={isCleaningScan}
+                        onClick={() => {
+                          void handleApplyCleanup();
+                        }}
+                        className={`h-10 gap-2 ${primaryBtn}`}
+                      >
+                        {isCleaningScan ? (
+                          <>
+                            <Loader2 className="size-4 animate-spin" />
+                            <span>Cleaning Mesh...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Scissors className="size-4" />
+                            <span>Apply Cleanup</span>
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  )}
+
+                  {/* Cleaned Result Summary & Export */}
+                  {cleanedScan && (
+                    <div className="space-y-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 backdrop-blur-md">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="size-3.5" />
+                          <span>Mesh Cleaned Successfully</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
+                          {(cleanedScan.file_size / (1024 * 1024)).toFixed(1)}{" "}
+                          MB
+                        </span>
+                      </div>
+
+                      <div className="space-y-1 rounded-xl border border-white/70 bg-white/60 p-2.5 font-mono text-xs dark:border-white/10 dark:bg-[#0B132B]/50">
+                        <div className="flex justify-between text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
+                          <span>Original Triangles:</span>
+                          <span>
+                            {cleanedScan.before_stats.triangles.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between font-semibold text-emerald-700 dark:text-emerald-300">
+                          <span>Cleaned Triangles:</span>
+                          <span>
+                            {cleanedScan.after_stats.triangles.toLocaleString()}
+                          </span>
+                        </div>
+                        {cleanedScan.changes.length > 0 && (
+                          <div className="mt-1 space-y-0.5 border-t border-[#0B132B]/10 pt-1.5 dark:border-white/10">
+                            {cleanedScan.changes.map((ch, idx) => (
+                              <div
+                                key={idx}
+                                className="flex items-center gap-1 text-[10px] text-[#0B132B]/70 dark:text-[#F1F7FF]/70"
+                              >
+                                <span className="font-bold text-emerald-500">
+                                  •
+                                </span>
+                                <span>{ch}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="font-mono text-[10px] text-[#0B132B]/55 uppercase dark:text-[#F1F7FF]/55">
+                          Export Cleaned Mesh
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              triggerFileDownload(
+                                cleanedScan.glb_url,
+                                `${importedScan?.name || "scan"}_cleaned.glb`,
+                              )
+                            }
+                            className="gap-1 rounded-xl border-[#00A2FF]/40 bg-[#00A2FF]/12 font-mono text-xs text-[#0077CC] hover:bg-[#00A2FF]/20 dark:text-[#5CC8FF]"
+                          >
+                            <Download className="size-3" />
+                            <span>GLB</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              triggerFileDownload(
+                                cleanedScan.stl_url,
+                                `${importedScan?.name || "scan"}_cleaned.stl`,
+                              )
+                            }
+                            className={`gap-1 ${secondaryBtn}`}
+                          >
+                            <Download className="size-3" />
+                            <span>STL</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              triggerFileDownload(
+                                cleanedScan.obj_url,
+                                `${importedScan?.name || "scan"}_cleaned.obj`,
+                              )
+                            }
+                            className={`gap-1 ${secondaryBtn}`}
+                          >
+                            <Download className="size-3" />
+                            <span>OBJ</span>
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Scale to Real Size Tool (for Scan) */}
+                  {importedScan && (
+                    <div className={`${glassCard} space-y-3`}>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
+                          <Ruler className="size-3.5" />
+                          <span>Scale to Real Size</span>
+                        </div>
+                        {scaledScanResult && (
+                          <span className="rounded-full border border-[#00A2FF]/30 bg-[#00A2FF]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
+                            {scaledScanResult.scaleFactor}x
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="font-mono text-[11px] text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
+                        Pick axis and enter caliper-measured length in
+                        millimeters:
+                      </p>
+
                       <div className="grid grid-cols-3 gap-1.5">
                         {(["x", "y", "z"] as const).map((ax) => (
                           <button
                             key={ax}
                             type="button"
-                            onClick={() => setScaleAxis(ax)}
+                            onClick={() => setScanScaleAxis(ax)}
                             className={`rounded-xl border py-1.5 font-mono text-xs transition-all ${
-                              scaleAxis === ax
+                              scanScaleAxis === ax
                                 ? "border-[#00A2FF]/60 bg-[#00A2FF]/12 font-semibold text-[#0077CC] dark:text-[#5CC8FF]"
                                 : "border-white/75 bg-white/60 text-[#0B132B]/65 hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:text-[#F1F7FF]/65 dark:hover:bg-white/[0.08]"
                             }`}
@@ -947,666 +1681,57 @@ export default function DashboardPage() {
                           </button>
                         ))}
                       </div>
-                    </div>
 
-                    <div className="space-y-1.5">
-                      <Label className="font-mono text-[10px] text-[#0B132B]/55 uppercase dark:text-[#F1F7FF]/55">
-                        Measured Length (mm)
-                      </Label>
                       <div className="flex items-center gap-2">
                         <Input
                           type="number"
                           step="0.5"
                           min="1"
-                          max="1000"
-                          value={targetLength}
-                          onChange={(e) => setTargetLength(e.target.value)}
-                          placeholder="75.0"
+                          max="2000"
+                          value={scanTargetLength}
+                          onChange={(e) => setScanTargetLength(e.target.value)}
+                          placeholder="50.0"
                           className={`flex-1 ${glassInput}`}
                         />
                         <span className="font-mono text-xs text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
                           mm
                         </span>
-                      </div>
-                    </div>
-
-                    {scaleError && (
-                      <div className="rounded-xl border border-red-500/25 bg-red-500/10 p-2 font-mono text-[11px] text-red-700 dark:text-red-300">
-                        {scaleError}
-                      </div>
-                    )}
-
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={isScaling || !targetLength}
-                      onClick={handleScaleModel}
-                      className="h-9 w-full gap-2 rounded-xl border-[#00A2FF]/40 bg-[#00A2FF]/10 font-mono text-xs font-medium text-[#0077CC] hover:bg-[#00A2FF]/20 dark:text-[#5CC8FF]"
-                    >
-                      {isScaling ? (
-                        <>
-                          <Loader2 className="size-3.5 animate-spin" />
-                          <span>Scaling Geometry...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Ruler className="size-3.5" />
-                          <span>Apply Real Size</span>
-                        </>
-                      )}
-                    </Button>
-
-                    {scaledResult && (
-                      <div className="space-y-2.5 pt-2">
-                        <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
-                        <div className="space-y-0.5 font-mono text-[11px]">
-                          <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
-                            New Dimensions:
-                          </div>
-                          <div className="font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
-                            {scaledResult.dimensions.length} ×{" "}
-                            {scaledResult.dimensions.width} ×{" "}
-                            {scaledResult.dimensions.height} mm
-                          </div>
-                        </div>
-
-                        <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 font-mono text-[11px] leading-tight text-amber-800 dark:text-amber-300">
-                          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                          <span>{scaledResult.warning}</span>
-                        </div>
-
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={handleDownloadScaled}
-                          className={`w-full gap-1.5 ${secondaryBtn}`}
+                          disabled={isScalingScan || !scanTargetLength}
+                          onClick={() => {
+                            void handleScaleScanByAxis();
+                          }}
+                          className="h-9 gap-1.5 rounded-xl border-[#00A2FF]/40 bg-[#00A2FF]/10 px-3 font-mono text-xs font-medium text-[#0077CC] hover:bg-[#00A2FF]/20 dark:text-[#5CC8FF]"
                         >
-                          <Download className="size-3.5 text-[#00A2FF]" />
-                          <span>Download Scaled GLB</span>
+                          {isScalingScan ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Ruler className="size-3.5" />
+                          )}
+                          <span>Scale</span>
                         </Button>
                       </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            ) : (
-              /* =================== IMPORT SCAN MODE =================== */
-              <div className="space-y-5">
-                <div>
-                  <Label className="mb-2 block font-mono text-[11px] font-semibold tracking-wider text-[#0B132B]/65 uppercase dark:text-[#F1F7FF]/65">
-                    3D Scan File (.glb, .gltf, .obj, .stl)
-                  </Label>
 
-                  {!importedScan ? (
-                    <div
-                      onDrop={handleScanDrop}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setIsScanDragging(true);
-                      }}
-                      onDragLeave={() => setIsScanDragging(false)}
-                      onClick={() => scanFileInputRef.current?.click()}
-                      className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-all ${
-                        isScanDragging
-                          ? "border-[#00A2FF] bg-[#00A2FF]/10"
-                          : "border-[#0B132B]/15 bg-white/55 hover:border-[#00A2FF]/50 hover:bg-white/75 dark:border-white/15 dark:bg-white/[0.04] dark:hover:border-[#00A2FF]/50 dark:hover:bg-white/[0.08]"
-                      }`}
-                    >
-                      <input
-                        ref={scanFileInputRef}
-                        type="file"
-                        accept=".glb,.gltf,.obj,.stl"
-                        className="hidden"
-                        onChange={(e) => {
-                          if (e.target.files && e.target.files[0]) {
-                            handleScanSelection(e.target.files[0]);
-                          }
-                        }}
-                      />
-                      <div className="mb-3 flex size-10 items-center justify-center rounded-full border border-[#00A2FF]/25 bg-[#00A2FF]/12 text-[#00A2FF]">
-                        {isUploadingScan ? (
-                          <Loader2 className="size-5 animate-spin" />
-                        ) : (
-                          <UploadCloud className="size-5" />
-                        )}
-                      </div>
-                      <p className="mb-1 text-xs font-medium text-[#0B132B] dark:text-[#F1F7FF]">
-                        {isUploadingScan
-                          ? "Importing & parsing scan..."
-                          : "Drag and drop your 3D scan here"}
-                      </p>
-                      <p className="mb-3 font-mono text-[11px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
-                        GLB, GLTF, OBJ, or STL (up to 100MB)
-                      </p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isUploadingScan}
-                        className={secondaryBtn}
-                      >
-                        Browse scan files
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className={`${glassCard} space-y-3`}>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 overflow-hidden">
-                          <Box className="size-4 shrink-0 text-[#00A2FF]" />
-                          <span className="truncate font-mono text-xs font-medium text-[#0B132B] dark:text-[#F1F7FF]">
-                            {importedScan.name}
-                          </span>
-                        </div>
-                        <span className="shrink-0 font-mono text-[10px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
-                          {(importedScan.file_size / (1024 * 1024)).toFixed(1)}{" "}
-                          MB
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/70 bg-white/55 p-2.5 font-mono text-xs dark:border-white/10 dark:bg-[#0B132B]/50">
-                        <div>
-                          <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
-                            Vertices
-                          </div>
-                          <div className="font-semibold">
-                            {importedScan.stats.vertices.toLocaleString()}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
-                            Triangles
-                          </div>
-                          <div className="font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
-                            {importedScan.stats.triangles.toLocaleString()}
-                          </div>
-                        </div>
-                        <div className="col-span-2">
-                          <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
-                            Bounding Box (X × Y × Z)
-                          </div>
-                          <div className="text-[11px]">
-                            {importedScan.stats.bounding_box[0]} ×{" "}
-                            {importedScan.stats.bounding_box[1]} ×{" "}
-                            {importedScan.stats.bounding_box[2]} mm
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
-                            Watertight
-                          </div>
-                          <div className="mt-0.5">
-                            {importedScan.stats.watertight ? (
-                              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
-                                Sealed
-                              </span>
-                            ) : (
-                              <span className="rounded-full border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">
-                                Open Mesh
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
-                            Components
-                          </div>
-                          <div className="font-semibold">
-                            {importedScan.stats.loose_components}{" "}
-                            {importedScan.stats.loose_components === 1
-                              ? "piece"
-                              : "pieces"}
-                          </div>
-                        </div>
-                      </div>
-
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => scanFileInputRef.current?.click()}
-                        className={`w-full gap-1.5 ${secondaryBtn}`}
-                      >
-                        <RefreshCw className="size-3.5" />
-                        <span>Upload Different Scan</span>
-                      </Button>
-                      <input
-                        ref={scanFileInputRef}
-                        type="file"
-                        accept=".glb,.gltf,.obj,.stl"
-                        className="hidden"
-                        onChange={(e) => {
-                          if (e.target.files && e.target.files[0]) {
-                            handleScanSelection(e.target.files[0]);
-                          }
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {scanError && (
-                  <div className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/10 p-3 font-mono text-xs text-red-700 dark:text-red-300">
-                    <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                    <span>{scanError}</span>
-                  </div>
-                )}
-
-                {importedScan &&
-                  importedScan.units_suspected !== "millimeters" &&
-                  !unitsConfirmed && (
-                    <div className="space-y-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 font-mono text-xs">
-                      <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
-                        <Ruler className="size-4" />
-                        <span>
-                          {importedScan.units_suspected === "meters"
-                            ? "Suspected Meters — Scale to mm?"
-                            : "Suspected Micrometers — Scale to mm?"}
-                        </span>
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-amber-900/80 dark:text-amber-200/80">
-                        {importedScan.unit_hint ||
-                          `Real scans often lack unit metadata. Model extent is ${importedScan.stats.bounding_box[0]} mm.`}
-                      </p>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={isScalingScan}
-                        onClick={handleConfirmUnitsScale}
-                        className="w-full gap-1.5 rounded-full bg-amber-500 font-mono text-xs font-semibold text-[#0B132B] hover:bg-amber-400"
-                      >
-                        {isScalingScan ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <Check className="size-3.5" />
-                        )}
-                        <span>
-                          Convert Units to Millimeters (
-                          {importedScan.suggested_scale_factor}x)
-                        </span>
-                      </Button>
-                    </div>
-                  )}
-
-                {importedScan && (
-                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 font-mono text-xs leading-relaxed text-amber-800 dark:text-amber-300">
-                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                    <span>
-                      Scans are surface models. Use CAD mode for parts with
-                      exact holes and mating surfaces.
-                    </span>
-                  </div>
-                )}
-
-                {/* Cleanup Tools Panel */}
-                {importedScan && (
-                  <div className={`${glassCard} space-y-3.5`}>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2 font-mono text-xs font-semibold tracking-wide text-[#0077CC] uppercase dark:text-[#5CC8FF]">
-                        <Wrench className="size-3.5" />
-                        <span>Mesh Cleanup Tools</span>
-                      </div>
-                      <span className="rounded-full border border-[#0B132B]/10 bg-white/70 px-2 py-0.5 font-mono text-[10px] text-[#0B132B]/60 dark:border-white/10 dark:bg-white/[0.06] dark:text-[#F1F7FF]/60">
-                        Safe Copy
-                      </span>
-                    </div>
-
-                    <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
-
-                    {/* 1. Remove Small Floating Components */}
-                    <div className="space-y-1.5">
-                      <label className="flex cursor-pointer items-center justify-between">
-                        <span className="flex items-center gap-2 font-mono text-xs">
-                          <input
-                            type="checkbox"
-                            checked={removeFloating}
-                            onChange={(e) =>
-                              setRemoveFloating(e.target.checked)
-                            }
-                            className="accent-[#00A2FF]"
-                          />
-                          <span>Remove Floating Fragments</span>
-                        </span>
-                        <span className="font-mono text-[10px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
-                          {floatingThreshold}% threshold
-                        </span>
-                      </label>
-                      {removeFloating && (
-                        <div className="space-y-1 pl-5">
-                          <input
-                            type="range"
-                            min="0.5"
-                            max="25"
-                            step="0.5"
-                            value={floatingThreshold}
-                            onChange={(e) =>
-                              setFloatingThreshold(parseFloat(e.target.value))
-                            }
-                            className="h-1 w-full cursor-pointer accent-[#00A2FF]"
-                          />
-                          <p className="font-mono text-[10px] text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
-                            Discards disconnected components with
-                            {floatingThreshold}% of primary mesh faces.
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
-                    <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
-
-                    {/* 2. Fill Holes */}
-                    <label className="flex cursor-pointer items-center justify-between">
-                      <span className="flex items-center gap-2 font-mono text-xs">
-                        <input
-                          type="checkbox"
-                          checked={fillHoles}
-                          onChange={(e) => setFillHoles(e.target.checked)}
-                          className="accent-[#00A2FF]"
-                        />
-                        <span>Fill Small Holes</span>
-                      </span>
-                      <span className="font-mono text-[10px] text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
-                        Auto-cap
-                      </span>
-                    </label>
-
-                    <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
-
-                    {/* 3. Center and Ground */}
-                    <label className="flex cursor-pointer items-center justify-between">
-                      <span className="flex items-center gap-2 font-mono text-xs">
-                        <input
-                          type="checkbox"
-                          checked={centerAndGround}
-                          onChange={(e) => setCenterAndGround(e.target.checked)}
-                          className="accent-[#00A2FF]"
-                        />
-                        <span>Center & Ground (Z=0)</span>
-                      </span>
-                      <span className="font-mono text-[10px] text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
-                        Print bed
-                      </span>
-                    </label>
-
-                    <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
-
-                    {/* 4. Decimate Mesh */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="flex cursor-pointer items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={decimate}
-                            onChange={(e) => setDecimate(e.target.checked)}
-                            className="accent-[#00A2FF]"
-                          />
-                          <span className="font-mono text-xs">
-                            Decimate Triangles
-                          </span>
-                        </label>
-                        <span className="rounded-full border border-[#00A2FF]/30 bg-[#00A2FF]/10 px-2 py-0.5 font-mono text-[10px] text-[#0077CC] dark:text-[#5CC8FF]">
-                          fast_simplification
-                        </span>
-                      </div>
-
-                      {decimate && (
-                        <div className="space-y-2 pl-5">
-                          <div className="flex items-center justify-between font-mono text-xs">
-                            <span className="text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
-                              Target Triangles:
-                            </span>
-                            <Input
-                              type="number"
-                              min="100"
-                              max={importedScan.stats.triangles}
-                              step="500"
-                              value={targetTriangles}
-                              onChange={(e) =>
-                                setTargetTriangles(
-                                  Math.max(
-                                    100,
-                                    parseInt(e.target.value) || 100,
-                                  ),
-                                )
-                              }
-                              className={`h-8 w-28 text-right ${glassInput}`}
-                            />
-                          </div>
-                          <input
-                            type="range"
-                            min="200"
-                            max={importedScan.stats.triangles}
-                            step="200"
-                            value={targetTriangles}
-                            onChange={(e) =>
-                              setTargetTriangles(parseInt(e.target.value))
-                            }
-                            className="h-1 w-full cursor-pointer accent-[#00A2FF]"
-                          />
-                          <div className="flex justify-between font-mono text-[11px] font-medium text-[#0077CC] dark:text-[#5CC8FF]">
-                            <span>
-                              Target: {targetTriangles.toLocaleString()} tris
-                            </span>
-                            <span>
-                              {Math.max(
-                                0,
-                                Math.round(
-                                  (1 -
-                                    targetTriangles /
-                                      importedScan.stats.triangles) *
-                                    100,
-                                ),
-                              )}
-                              % reduction
-                            </span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <Button
-                      type="button"
-                      disabled={isCleaningScan}
-                      onClick={handleApplyCleanup}
-                      className={`h-10 gap-2 ${primaryBtn}`}
-                    >
-                      {isCleaningScan ? (
-                        <>
-                          <Loader2 className="size-4 animate-spin" />
-                          <span>Cleaning Mesh...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Scissors className="size-4" />
-                          <span>Apply Cleanup</span>
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                )}
-
-                {/* Cleaned Result Summary & Export */}
-                {cleanedScan && (
-                  <div className="space-y-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 backdrop-blur-md">
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                        <CheckCircle2 className="size-3.5" />
-                        <span>Mesh Cleaned Successfully</span>
-                      </span>
-                      <span className="font-mono text-[10px] text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
-                        {(cleanedScan.file_size / (1024 * 1024)).toFixed(1)} MB
-                      </span>
-                    </div>
-
-                    <div className="space-y-1 rounded-xl border border-white/70 bg-white/60 p-2.5 font-mono text-xs dark:border-white/10 dark:bg-[#0B132B]/50">
-                      <div className="flex justify-between text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
-                        <span>Original Triangles:</span>
-                        <span>
-                          {cleanedScan.before_stats.triangles.toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="flex justify-between font-semibold text-emerald-700 dark:text-emerald-300">
-                        <span>Cleaned Triangles:</span>
-                        <span>
-                          {cleanedScan.after_stats.triangles.toLocaleString()}
-                        </span>
-                      </div>
-                      {cleanedScan.changes.length > 0 && (
-                        <div className="mt-1 space-y-0.5 border-t border-[#0B132B]/10 pt-1.5 dark:border-white/10">
-                          {cleanedScan.changes.map((ch, idx) => (
-                            <div
-                              key={idx}
-                              className="flex items-center gap-1 text-[10px] text-[#0B132B]/70 dark:text-[#F1F7FF]/70"
-                            >
-                              <span className="font-bold text-emerald-500">
-                                •
-                              </span>
-                              <span>{ch}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="font-mono text-[10px] text-[#0B132B]/55 uppercase dark:text-[#F1F7FF]/55">
-                        Export Cleaned Mesh
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            handleDownloadFormat(
-                              cleanedScan.glb_url,
-                              `${importedScan?.name || "scan"}_cleaned.glb`,
-                            )
-                          }
-                          className="gap-1 rounded-xl border-[#00A2FF]/40 bg-[#00A2FF]/12 font-mono text-xs text-[#0077CC] hover:bg-[#00A2FF]/20 dark:text-[#5CC8FF]"
-                        >
-                          <Download className="size-3" />
-                          <span>GLB</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            handleDownloadFormat(
-                              cleanedScan.stl_url,
-                              `${importedScan?.name || "scan"}_cleaned.stl`,
-                            )
-                          }
-                          className={`gap-1 ${secondaryBtn}`}
-                        >
-                          <Download className="size-3" />
-                          <span>STL</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            handleDownloadFormat(
-                              cleanedScan.obj_url,
-                              `${importedScan?.name || "scan"}_cleaned.obj`,
-                            )
-                          }
-                          className={`gap-1 ${secondaryBtn}`}
-                        >
-                          <Download className="size-3" />
-                          <span>OBJ</span>
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Scale to Real Size Tool (for Scan) */}
-                {importedScan && (
-                  <div className={`${glassCard} space-y-3`}>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
-                        <Ruler className="size-3.5" />
-                        <span>Scale to Real Size</span>
-                      </div>
                       {scaledScanResult && (
-                        <span className="rounded-full border border-[#00A2FF]/30 bg-[#00A2FF]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
-                          {scaledScanResult.scaleFactor}x
-                        </span>
+                        <div className="space-y-0.5 rounded-xl border border-white/70 bg-white/60 p-2.5 font-mono text-[11px] dark:border-white/10 dark:bg-[#0B132B]/50">
+                          <div className="text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
+                            Scaled Dimensions:
+                          </div>
+                          <div className="font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
+                            {scaledScanResult.dimensions.length} ×{" "}
+                            {scaledScanResult.dimensions.width} ×{" "}
+                            {scaledScanResult.dimensions.height} mm
+                          </div>
+                        </div>
                       )}
                     </div>
-
-                    <p className="font-mono text-[11px] text-[#0B132B]/60 dark:text-[#F1F7FF]/60">
-                      Pick axis and enter caliper-measured length in
-                      millimeters:
-                    </p>
-
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(["x", "y", "z"] as const).map((ax) => (
-                        <button
-                          key={ax}
-                          type="button"
-                          onClick={() => setScanScaleAxis(ax)}
-                          className={`rounded-xl border py-1.5 font-mono text-xs transition-all ${
-                            scanScaleAxis === ax
-                              ? "border-[#00A2FF]/60 bg-[#00A2FF]/12 font-semibold text-[#0077CC] dark:text-[#5CC8FF]"
-                              : "border-white/75 bg-white/60 text-[#0B132B]/65 hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:text-[#F1F7FF]/65 dark:hover:bg-white/[0.08]"
-                          }`}
-                        >
-                          {ax.toUpperCase()} Axis
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <Input
-                        type="number"
-                        step="0.5"
-                        min="1"
-                        max="2000"
-                        value={scanTargetLength}
-                        onChange={(e) => setScanTargetLength(e.target.value)}
-                        placeholder="50.0"
-                        className={`flex-1 ${glassInput}`}
-                      />
-                      <span className="font-mono text-xs text-[#0B132B]/50 dark:text-[#F1F7FF]/50">
-                        mm
-                      </span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isScalingScan || !scanTargetLength}
-                        onClick={handleScaleScanByAxis}
-                        className="h-9 gap-1.5 rounded-xl border-[#00A2FF]/40 bg-[#00A2FF]/10 px-3 font-mono text-xs font-medium text-[#0077CC] hover:bg-[#00A2FF]/20 dark:text-[#5CC8FF]"
-                      >
-                        {isScalingScan ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <Ruler className="size-3.5" />
-                        )}
-                        <span>Scale</span>
-                      </Button>
-                    </div>
-
-                    {scaledScanResult && (
-                      <div className="space-y-0.5 rounded-xl border border-white/70 bg-white/60 p-2.5 font-mono text-[11px] dark:border-white/10 dark:bg-[#0B132B]/50">
-                        <div className="text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
-                          Scaled Dimensions:
-                        </div>
-                        <div className="font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
-                          {scaledScanResult.dimensions.length} ×{" "}
-                          {scaledScanResult.dimensions.width} ×{" "}
-                          {scaledScanResult.dimensions.height} mm
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Bottom Actions for Image Mode */}
             {dashboardMode === "image" && (
@@ -1615,7 +1740,9 @@ export default function DashboardPage() {
                 <Button
                   type="button"
                   disabled={!imageMeta || isGenerating}
-                  onClick={startGeneration}
+                  onClick={() => {
+                    void startGeneration();
+                  }}
                   className={`h-11 gap-2 ${primaryBtn}`}
                 >
                   {isGenerating ? (
@@ -1635,7 +1762,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Right Panel: 3D Viewport Workspace */}
-          <div className="relative flex h-full flex-1 flex-col overflow-hidden bg-background">
+          <div className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background">
             {dashboardMode === "image" ? (
               generationResult ? (
                 <div className="relative flex h-full w-full flex-col">
@@ -1802,7 +1929,7 @@ export default function DashboardPage() {
                   }
                   onDownload={() => {
                     if (scanViewerMode === "after" && cleanedScan) {
-                      handleDownloadFormat(
+                      triggerFileDownload(
                         cleanedScan.glb_url,
                         `${importedScan.name.replace(/\.[^/.]+$/, "")}_cleaned.glb`,
                       );
@@ -1810,12 +1937,12 @@ export default function DashboardPage() {
                       scanViewerMode === "scaled" &&
                       scaledScanResult
                     ) {
-                      handleDownloadFormat(
+                      triggerFileDownload(
                         scaledScanResult.glbUrl,
                         `${importedScan.name.replace(/\.[^/.]+$/, "")}_scaled.glb`,
                       );
                     } else {
-                      handleDownloadFormat(
+                      triggerFileDownload(
                         importedScan.download_url,
                         importedScan.name,
                       );

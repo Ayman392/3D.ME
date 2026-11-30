@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -15,9 +15,10 @@ import {
   IconSettings,
   IconLogout,
   IconSmartHome,
+  IconSun,
+  IconMoon,
   type IconProps,
 } from "@tabler/icons-react";
-import ThemeToggle from "@/components/ui/theme-toggle";
 
 export type StudioToolId =
   | "image"
@@ -62,6 +63,28 @@ export function StudioToolRail({
   userEmail,
   onSignOut,
 }: StudioToolRailProps) {
+  const [isDark, setIsDark] = useState(false);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const saved = window.localStorage.getItem("theme");
+    const initialDark =
+      saved === "dark" ||
+      (!saved &&
+        (root.classList.contains("dark") ||
+          window.matchMedia("(prefers-color-scheme: dark)").matches));
+
+    root.classList.toggle("dark", initialDark);
+    setIsDark(initialDark);
+  }, []);
+
+  const handleToggleTheme = () => {
+    const next = !isDark;
+    document.documentElement.classList.toggle("dark", next);
+    window.localStorage.setItem("theme", next ? "dark" : "light");
+    setIsDark(next);
+  };
+
   const handleSignOutClick = () => {
     if (!onSignOut) return;
     void Promise.resolve(onSignOut()).catch(() => {});
@@ -70,7 +93,7 @@ export function StudioToolRail({
   return (
     <aside
       aria-label="Studio Tool Rail"
-      className="my-2.5 ml-2.5 flex h-[calc(100vh-1.25rem)] w-16 shrink-0 flex-col items-center justify-between rounded-3xl border border-white/80 bg-[#DCEBF5]/75 py-3 text-[#0B132B] shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_16px_40px_-16px_rgba(0,40,90,0.2)] backdrop-blur-xl transition-colors dark:border-white/12 dark:bg-[#0A1228]/75 dark:text-[#F1F7FF] dark:shadow-none"
+      className="my-2.5 ml-2.5 flex h-[calc(100vh-1.25rem)] w-16 shrink-0 flex-col items-center justify-between overflow-hidden rounded-3xl border border-white/80 bg-[#DCEBF5]/75 py-3 text-[#0B132B] shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_16px_40px_-16px_rgba(0,40,90,0.2)] backdrop-blur-xl transition-colors dark:border-white/12 dark:bg-[#0A1228]/75 dark:text-[#F1F7FF] dark:shadow-none"
     >
       <div className="flex w-full flex-col items-center gap-1.5 px-1.5">
         <Link
@@ -148,7 +171,33 @@ export function StudioToolRail({
       </div>
 
       <div className="flex w-full flex-col items-center gap-1.5 border-t border-white/75 px-1.5 pt-2.5 dark:border-white/10">
-        <ThemeToggle />
+        <motion.button
+          type="button"
+          onClick={handleToggleTheme}
+          title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+          aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+          whileTap={{ scale: 0.94 }}
+          className="flex w-8 flex-col items-center gap-0.5 rounded-full border border-white/80 bg-white/75 p-0.5 shadow-xs transition hover:border-[#00A2FF]/50 dark:border-white/15 dark:bg-white/[0.08]"
+        >
+          <span
+            className={`flex size-5 items-center justify-center rounded-full transition-all ${
+              !isDark
+                ? "bg-[#00A2FF] text-white shadow-xs"
+                : "text-[#0B132B]/45 dark:text-white/45"
+            }`}
+          >
+            <IconSun size={12} stroke={2.2} />
+          </span>
+          <span
+            className={`flex size-5 items-center justify-center rounded-full transition-all ${
+              isDark
+                ? "bg-[#00A2FF] text-white shadow-xs"
+                : "text-[#0B132B]/45 dark:text-white/45"
+            }`}
+          >
+            <IconMoon size={12} stroke={2.2} />
+          </span>
+        </motion.button>
 
         <Link
           href="/"

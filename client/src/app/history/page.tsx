@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import AppSidebar from "@/components/layout/AppSidebar";
 import ModelViewer from "@/components/viewer/ModelViewer";
-import { createClient } from "@/lib/supabase/client";
+import { createClient } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { History, Box, X, Cpu } from "lucide-react";

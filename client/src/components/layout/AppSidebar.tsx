@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
+import { motion } from "framer-motion";
 import {
   Box,
   Image as ImageIcon,
@@ -14,81 +15,32 @@ import {
   Layers,
   type LucideIcon,
 } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { useAuth } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 
 interface NavItem {
   name: string;
   href: string;
   icon: LucideIcon;
+  active: boolean;
   badge?: string;
 }
 
-const NAV_SECTIONS: { section: string; items: NavItem[] }[] = [
-  {
-    section: "CREATE",
-    items: [
-      { name: "Image → 3D", href: "/dashboard", icon: ImageIcon },
-      { name: "CAD", href: "/cad", icon: Layers },
-      { name: "Text → 3D", href: "/text-to-3d", icon: Type },
-    ],
-  },
-  {
-    section: "LIBRARY",
-    items: [
-      { name: "Models", href: "/models", icon: FolderKanban },
-      { name: "History", href: "/history", icon: History },
-    ],
-  },
-  {
-    section: "SYSTEM",
-    items: [{ name: "Settings", href: "/settings", icon: Settings }],
-  },
-];
-
 export default function AppSidebar() {
   const pathname = usePathname();
-  const router = useRouter();
-  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const { user, signOut } = useAuth();
   const [engineStatus, setEngineStatus] = useState<
     "ready" | "offline" | "checking"
   >("checking");
   const [engineDevice, setEngineDevice] = useState<string>("mps");
 
-  // Load current Supabase user
-  useEffect(() => {
-    let mounted = true;
-    const supabase = createClient();
-
-    supabase.auth.getUser().then(({ data }) => {
-      if (mounted) {
-        setUserEmail(data.user?.email ?? null);
-      }
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (mounted) {
-        setUserEmail(session?.user?.email ?? null);
-      }
-    });
-
-    return () => {
-      mounted = false;
-      subscription.unsubscribe();
-    };
-  }, []);
-
-  // Poll local AI engine health
   useEffect(() => {
     let isMounted = true;
     const checkEngine = async () => {
       try {
         const res = await fetch("/api/engine/health", { cache: "no-store" });
         if (res.ok) {
-          const data = await res.json();
+          const data = (await res.json()) as { device?: string };
           if (isMounted) {
             setEngineStatus("ready");
             setEngineDevice(data.device || "mps");
@@ -101,95 +53,142 @@ export default function AppSidebar() {
       }
     };
 
-    checkEngine();
-    const interval = setInterval(checkEngine, 8000);
+    void checkEngine();
+    const interval = setInterval(() => {
+      void checkEngine();
+    }, 8000);
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
   }, []);
 
-  const handleSignOut = async () => {
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push("/login");
-    router.refresh();
-  };
+  const navLinks: { section: string; items: NavItem[] }[] = [
+    {
+      section: "CREATE",
+      items: [
+        {
+          name: "Image → 3D",
+          href: "/dashboard",
+          icon: ImageIcon,
+          active: pathname === "/dashboard",
+        },
+        {
+          name: "CAD",
+          href: "/cad",
+          icon: Layers,
+          active: pathname === "/cad",
+        },
+        {
+          name: "Text → 3D",
+          href: "/text-to-3d",
+          icon: Type,
+          active: pathname === "/text-to-3d",
+        },
+      ],
+    },
+    {
+      section: "LIBRARY",
+      items: [
+        {
+          name: "Models",
+          href: "/models",
+          icon: FolderKanban,
+          active: pathname === "/models",
+        },
+        {
+          name: "History",
+          href: "/history",
+          icon: History,
+          active: pathname === "/history",
+        },
+      ],
+    },
+  ];
 
-  const statusColor =
-    engineStatus === "ready"
-      ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]"
-      : engineStatus === "checking"
-        ? "bg-amber-400"
-        : "bg-red-500/80";
+  const isSettingsActive = pathname === "/settings";
 
   return (
-    <aside className="flex h-screen w-60 shrink-0 select-none flex-col justify-between border-r border-white/75 bg-white/55 backdrop-blur-xl shadow-[inset_-1px_0_0_rgba(255,255,255,0.85)] dark:border-white/10 dark:bg-[#0A1228]/65 dark:shadow-none">
-      <div className="flex flex-col overflow-y-auto">
-        {/* Brand Header */}
-        <div className="flex h-14 items-center justify-between px-4">
+    <motion.aside
+      initial={{ opacity: 0, x: -8 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ duration: 0.2 }}
+      className="flex h-screen w-60 shrink-0 flex-col justify-between border-r border-white/80 bg-[#DCEBF5]/75 text-[#0B132B] shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_16px_40px_-16px_rgba(0,40,90,0.2)] backdrop-blur-xl select-none dark:border-white/12 dark:bg-[#0A1228]/80 dark:text-[#F1F7FF] dark:shadow-none"
+    >
+      <div>
+        {/* Logo / Brand Header */}
+        <div className="flex h-12 items-center justify-between border-b border-white/75 bg-white/45 px-4 dark:border-white/10 dark:bg-white/[0.03]">
           <Link href="/dashboard" className="flex items-center gap-2.5">
-            <div className="flex size-7 items-center justify-center rounded-xl border border-[#00A2FF]/30 bg-[#00A2FF]/12 text-[#00A2FF] shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)] dark:shadow-none">
+            <motion.div
+              whileHover={{ scale: 1.08, rotate: -4 }}
+              whileTap={{ scale: 0.94 }}
+              className="flex size-6 items-center justify-center rounded-lg border border-[#00A2FF]/40 bg-[#00A2FF]/15 text-[#0077CC] dark:text-[#5CC8FF]"
+            >
               <Box className="size-3.5" />
-            </div>
-            <span className="font-mono text-xs font-semibold tracking-wide text-[#0B132B] dark:text-[#F1F7FF]">
+            </motion.div>
+            <span className="font-mono text-xs font-semibold tracking-wide">
               3d.me
             </span>
           </Link>
-
           <div
-            className="flex items-center gap-1.5 rounded-full border border-white/70 bg-white/60 px-2 py-0.5 dark:border-white/10 dark:bg-white/[0.06]"
-            title={
-              engineStatus === "ready"
-                ? `Engine Ready (${engineDevice.toUpperCase()})`
-                : `Engine ${engineStatus}`
-            }
+            className="flex items-center gap-1.5"
+            title={`Engine: ${engineStatus} (${engineDevice})`}
           >
-            <span className={`size-2 rounded-full ${statusColor}`} />
-            <span className="font-mono text-[10px] uppercase text-[#0B132B]/65 dark:text-[#F1F7FF]/65">
-              {engineStatus === "ready" ? engineDevice : engineStatus}
-            </span>
+            <span
+              className={`size-2 rounded-full ${
+                engineStatus === "ready"
+                  ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]"
+                  : engineStatus === "checking"
+                    ? "bg-amber-500"
+                    : "bg-rose-500"
+              }`}
+            />
           </div>
         </div>
 
-        <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
-
         {/* Navigation Sections */}
-        <nav className="space-y-5 px-2.5 py-4" aria-label="Dashboard">
-          {NAV_SECTIONS.map((group) => (
-            <div key={group.section} className="space-y-1">
-              <div className="px-3 font-mono text-[10px] font-semibold tracking-wider text-[#0B132B]/45 dark:text-[#F1F7FF]/45">
-                {group.section}
+        <div className="space-y-6 px-2.5 py-4">
+          {navLinks.map((section) => (
+            <div key={section.section} className="space-y-1">
+              <div className="px-3 font-mono text-[10px] font-semibold tracking-wider text-[#0B132B]/55 uppercase dark:text-[#F1F7FF]/55">
+                {section.section}
               </div>
-
-              <div className="space-y-0.5 pt-0.5">
-                {group.items.map((item) => {
+              <div className="space-y-1 pt-1">
+                {section.items.map((item) => {
                   const Icon = item.icon;
-                  const active = pathname === item.href;
-
                   return (
                     <Link
                       key={item.name}
                       href={item.href}
-                      className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-all ${
-                        active
-                          ? "border border-white/85 bg-white/90 text-[#0B132B] shadow-[0_2px_10px_rgba(0,40,90,0.08)] dark:border-white/15 dark:bg-white/[0.1] dark:text-[#F1F7FF] dark:shadow-none"
-                          : "border border-transparent text-[#0B132B]/65 hover:bg-white/50 hover:text-[#0B132B] dark:text-[#F1F7FF]/60 dark:hover:bg-white/[0.06] dark:hover:text-[#F1F7FF]"
+                      className={`relative flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                        item.active
+                          ? "text-[#0B132B] dark:text-[#F1F7FF]"
+                          : "text-[#0B132B]/65 hover:bg-white/55 hover:text-[#0B132B] dark:text-white/65 dark:hover:bg-white/[0.06] dark:hover:text-white"
                       }`}
                     >
-                      <div className="flex items-center gap-2.5">
+                      {item.active && (
+                        <motion.span
+                          layoutId="sidebar-active-pill"
+                          transition={{
+                            type: "spring",
+                            stiffness: 400,
+                            damping: 30,
+                          }}
+                          className="absolute inset-0 rounded-xl border border-white/85 bg-white/75 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_4px_14px_-6px_rgba(0,40,90,0.18)] dark:border-white/12 dark:bg-white/[0.1] dark:shadow-none"
+                        />
+                      )}
+                      <div className="relative z-10 flex items-center gap-2.5">
                         <Icon
                           className={`size-3.5 ${
-                            active
+                            item.active
                               ? "text-[#00A2FF]"
-                              : "text-[#0B132B]/45 dark:text-[#F1F7FF]/45"
+                              : "text-[#0B132B]/50 dark:text-white/50"
                           }`}
                         />
                         <span>{item.name}</span>
                       </div>
-
                       {item.badge && (
-                        <span className="rounded-full border border-[#0B132B]/10 bg-white/70 px-1.5 py-0.5 font-mono text-[9px] text-[#0B132B]/65 dark:border-white/10 dark:bg-white/[0.06] dark:text-[#F1F7FF]/65">
+                        <span className="relative z-10 rounded-full border border-[#00A2FF]/35 bg-[#00A2FF]/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#0077CC] dark:text-[#5CC8FF]">
                           {item.badge}
                         </span>
                       )}
@@ -199,35 +198,76 @@ export default function AppSidebar() {
               </div>
             </div>
           ))}
-        </nav>
+
+          {/* Settings Section */}
+          <div className="space-y-1">
+            <div className="px-3 font-mono text-[10px] font-semibold tracking-wider text-[#0B132B]/55 uppercase dark:text-[#F1F7FF]/55">
+              SYSTEM
+            </div>
+            <div className="pt-1">
+              <Link
+                href="/settings"
+                className={`relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                  isSettingsActive
+                    ? "text-[#0B132B] dark:text-[#F1F7FF]"
+                    : "text-[#0B132B]/65 hover:bg-white/55 hover:text-[#0B132B] dark:text-white/65 dark:hover:bg-white/[0.06] dark:hover:text-white"
+                }`}
+              >
+                {isSettingsActive && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    transition={{
+                      type: "spring",
+                      stiffness: 400,
+                      damping: 30,
+                    }}
+                    className="absolute inset-0 rounded-xl border border-white/85 bg-white/75 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_4px_14px_-6px_rgba(0,40,90,0.18)] dark:border-white/12 dark:bg-white/[0.1] dark:shadow-none"
+                  />
+                )}
+                <Settings
+                  className={`relative z-10 size-3.5 ${
+                    isSettingsActive
+                      ? "text-[#00A2FF]"
+                      : "text-[#0B132B]/50 dark:text-white/50"
+                  }`}
+                />
+                <span className="relative z-10">Settings</span>
+              </Link>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Footer / User Account */}
-      <div>
-        <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
-        <div className="flex items-center justify-between gap-2 p-3">
-          <div className="flex items-center gap-2.5 overflow-hidden">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-white/80 bg-white/80 font-mono text-[10px] font-semibold text-[#0B132B] shadow-xs dark:border-white/15 dark:bg-white/[0.08] dark:text-[#F1F7FF]">
-              {userEmail ? userEmail.slice(0, 2).toUpperCase() : "3D"}
+      <div className="border-t border-white/75 bg-white/40 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-white/80 bg-white/75 font-mono text-[10px] font-semibold text-[#0077CC] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#5CC8FF]">
+              {user?.email ? user.email.slice(0, 2).toUpperCase() : "3D"}
             </div>
-            <div className="truncate font-mono text-xs text-[#0B132B]/80 dark:text-[#F1F7FF]/80">
-              {userEmail || "Local User"}
+            <div className="min-w-0 overflow-hidden">
+              <div className="max-w-[120px] truncate font-mono text-xs opacity-80">
+                {user?.email || "Local User"}
+              </div>
             </div>
           </div>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={handleSignOut}
-            title="Sign Out"
-            aria-label="Sign Out"
-            className="size-7 shrink-0 rounded-lg text-[#0B132B]/55 hover:bg-red-500/10 hover:text-red-600 dark:text-[#F1F7FF]/55 dark:hover:bg-red-500/15 dark:hover:text-red-400"
-          >
-            <LogOut className="size-3.5" />
-          </Button>
+          <motion.div whileHover={{ scale: 1.08 }} whileTap={{ scale: 0.92 }}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => {
+                void signOut();
+              }}
+              title="Sign Out"
+              aria-label="Sign Out"
+              className="size-7 rounded-xl text-[#0B132B]/65 hover:bg-rose-500/15 hover:text-rose-700 dark:text-white/65 dark:hover:text-rose-300"
+            >
+              <LogOut className="size-3.5" />
+            </Button>
+          </motion.div>
         </div>
       </div>
-    </aside>
+    </motion.aside>
   );
 }

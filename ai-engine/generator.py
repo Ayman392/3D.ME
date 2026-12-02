@@ -32,7 +32,8 @@ class TripoSRGenerator:
         job_id: str,
         input_image_path: str,
         quality: str = "Standard",
-        progress_callback=None
+        progress_callback=None,
+        bake_texture: bool = True,
     ) -> Dict[str, Any]:
         """
         Runs the full 12-step generation pipeline:
@@ -166,19 +167,20 @@ class TripoSRGenerator:
             mesh = meshes[0]
             logger.info(f"[{job_id}] Mesh extracted in {time.time() - t_extract:.2f}s! Vertices: {len(mesh.vertices)}, Faces: {len(mesh.faces)}")
 
-            if progress_callback:
-                progress_callback(85, "Baking high-resolution PBR texture map...")
+            if bake_texture:
+                if progress_callback:
+                    progress_callback(85, "Baking high-resolution PBR texture map...")
 
-            # Bake PBR UV texture from input image onto extracted 3D mesh
-            try:
-                from texture_baker import bake_pbr_texture
-                mesh = bake_pbr_texture(
-                    mesh=mesh,
-                    ref_image=input_image_path,
-                    tex_size=1024,
-                )
-            except Exception as tex_err:
-                logger.warning(f"Texture baking notice ({tex_err}), preserving vertex visual.")
+                # Bake PBR UV texture from input image onto extracted 3D mesh
+                try:
+                    from texture_baker import bake_pbr_texture
+                    mesh = bake_pbr_texture(
+                        mesh=mesh,
+                        ref_image=input_image_path,
+                        tex_size=1024,
+                    )
+                except Exception as tex_err:
+                    logger.warning(f"Texture baking notice ({tex_err}), preserving vertex visual.")
 
             # Output paths
             glb_filename = f"{job_id}.glb"

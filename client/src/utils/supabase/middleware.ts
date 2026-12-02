@@ -1,92 +1,112 @@
-// import { createServerClient } from "@supabase/ssr";
-// import { NextResponse, type NextRequest } from "next/server";
-// import { isSupabaseConfigured } from "./client";
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+import { isSupabaseConfigured } from "./client";
 
-// export async function updateSession(request: NextRequest) {
-//   let supabaseResponse = NextResponse.next({
-//     request,
-//   });
+export async function updateSession(request: NextRequest) {
+  let supabaseResponse = NextResponse.next({
+    request,
+  });
 
-//   const pathname = request.nextUrl.pathname;
-//   const isProtectedRoute = pathname.startsWith("/dashboard") ||
-//                            pathname.startsWith("/history") ||
-//                            pathname.startsWith("/models") ||
-//                            pathname.startsWith("/cad");
-//   const isAuthRoute = pathname === "/login" || pathname === "/signup" || pathname === "/forgot-password";
+  const pathname = request.nextUrl.pathname;
+  const isProtectedRoute =
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/convert") ||
+    pathname.startsWith("/text-to-3d") ||
+    pathname.startsWith("/history") ||
+    pathname.startsWith("/models") ||
+    pathname.startsWith("/cad") ||
+    pathname.startsWith("/settings") ||
+    pathname.startsWith("/studio");
 
-//   // Check 3dme_dev_session or legacy meshforge_dev_session with one-time migration
-//   let devSessionCookie = request.cookies.get("3dme_dev_session");
-//   let needMigration = false;
-//   if (!devSessionCookie) {
-//     const legacyCookie = request.cookies.get("meshforge_dev_session");
-//     if (legacyCookie) {
-//       devSessionCookie = legacyCookie;
-//       needMigration = true;
-//     }
-//   }
-//   const hasDevSession = Boolean(devSessionCookie?.value);
+  const isAuthRoute =
+    pathname === "/login" ||
+    pathname === "/register" ||
+    pathname === "/signup" ||
+    pathname === "/forgot-password";
 
-//   if (needMigration && devSessionCookie) {
-//     supabaseResponse.cookies.set("3dme_dev_session", devSessionCookie.value, {
-//       path: "/",
-//       maxAge: 60 * 60 * 24 * 7,
-//       sameSite: "lax",
-//     });
-//     supabaseResponse.cookies.delete("meshforge_dev_session");
-//   }
+  // Check 3dme_dev_session or legacy meshforge_dev_session with one-time migration
+  let devSessionCookie = request.cookies.get("3dme_dev_session");
+  let needMigration = false;
+  if (!devSessionCookie) {
+    const legacyCookie = request.cookies.get("meshforge_dev_session");
+    if (legacyCookie) {
+      devSessionCookie = legacyCookie;
+      needMigration = true;
+    }
+  }
+  const hasDevSession = Boolean(devSessionCookie?.value);
 
-//   if (!isSupabaseConfigured()) {
-//     if (isProtectedRoute && !hasDevSession) {
-//       const url = request.nextUrl.clone();
-//       url.pathname = "/login";
-//       return NextResponse.redirect(url);
-//     }
-//     if (isAuthRoute && hasDevSession) {
-//       const url = request.nextUrl.clone();
-//       url.pathname = "/dashboard";
-//       return NextResponse.redirect(url);
-//     }
-//     return supabaseResponse;
-//   }
+  if (needMigration && devSessionCookie) {
+    supabaseResponse.cookies.set("3dme_dev_session", devSessionCookie.value, {
+      path: "/",
+      maxAge: 60 * 60 * 24 * 7,
+      sameSite: "lax",
+    });
+    supabaseResponse.cookies.delete("meshforge_dev_session");
+  }
 
-//   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-//   const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
+  if (!isSupabaseConfigured()) {
+    if (isProtectedRoute && !hasDevSession) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      return NextResponse.redirect(url);
+    }
+    if (isAuthRoute && hasDevSession) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/dashboard";
+      return NextResponse.redirect(url);
+    }
+    return supabaseResponse;
+  }
 
-//   const supabase = createServerClient(supabaseUrl, supabaseKey, {
-//     cookies: {
-//       getAll() {
-//         return request.cookies.getAll();
-//       },
-//       setAll(cookiesToSet: Array<{ name: string; value: string; options?: any }>) {
-//         cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-//         supabaseResponse = NextResponse.next({
-//           request,
-//         });
-//         cookiesToSet.forEach(({ name, value, options }) =>
-//           supabaseResponse.cookies.set(name, value, options)
-//         );
-//       },
-//     },
-//   });
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const supabaseKey =
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
-//   // IMPORTANT: Do not run code between createServerClient and
-//   // supabase.auth.getUser(). A simple mistake could make it very hard to debug
-//   // issues with users being randomly logged out.
-//   const {
-//     data: { user },
-//   } = await supabase.auth.getUser();
+  const supabase = createServerClient(supabaseUrl, supabaseKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(
+        cookiesToSet: Array<{
+          name: string;
+          value: string;
+          options?: Record<string, unknown>;
+        }>,
+      ) {
+        cookiesToSet.forEach(({ name, value }) =>
+          request.cookies.set(name, value),
+        );
+        supabaseResponse = NextResponse.next({
+          request,
+        });
+        cookiesToSet.forEach(({ name, value, options }) =>
+          supabaseResponse.cookies.set(name, value, options),
+        );
+      },
+    },
+  });
 
-//   if (isProtectedRoute && !user && !hasDevSession) {
-//     const url = request.nextUrl.clone();
-//     url.pathname = "/login";
-//     return NextResponse.redirect(url);
-//   }
+  // IMPORTANT: Do not run code between createServerClient and
+  // supabase.auth.getUser(). A simple mistake could make it very hard to debug
+  // issues with users being randomly logged out.
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-//   if (isAuthRoute && (user || hasDevSession)) {
-//     const url = request.nextUrl.clone();
-//     url.pathname = "/dashboard";
-//     return NextResponse.redirect(url);
-//   }
+  if (isProtectedRoute && !user && !hasDevSession) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/login";
+    return NextResponse.redirect(url);
+  }
 
-//   return supabaseResponse;
-// }
+  if (isAuthRoute && (user || hasDevSession)) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/dashboard";
+    return NextResponse.redirect(url);
+  }
+
+  return supabaseResponse;
+}

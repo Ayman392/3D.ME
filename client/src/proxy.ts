@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isSupabaseConfigured } from "@/utils/supabase/client";
 
 const PROTECTED_PREFIXES = [
   "/dashboard",
@@ -14,10 +15,39 @@ const PROTECTED_PREFIXES = [
 ];
 const AUTH_ROUTES = ["/login", "/register"];
 
+function hasDevSessionCookie(request: NextRequest): boolean {
+  return Boolean(
+    request.cookies.get("3dme_dev_session")?.value ||
+    request.cookies.get("meshforge_dev_session")?.value,
+  );
+}
+
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
   });
+
+  const { pathname } = request.nextUrl;
+  const isProtected = PROTECTED_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+  const isAuthPage = AUTH_ROUTES.some((route) => pathname === route);
+  const hasDevSession = hasDevSessionCookie(request);
+
+  if (!isSupabaseConfigured()) {
+    if (isProtected && !hasDevSession) {
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = "/login";
+      loginUrl.searchParams.set("redirectTo", pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+    if (isAuthPage && hasDevSession) {
+      const dashUrl = request.nextUrl.clone();
+      dashUrl.pathname = "/dashboard";
+      return NextResponse.redirect(dashUrl);
+    }
+    return supabaseResponse;
+  }
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
   const anonKey =
@@ -48,20 +78,16 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { pathname } = request.nextUrl;
-  const isProtected = PROTECTED_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-  );
-  const isAuthPage = AUTH_ROUTES.some((route) => pathname === route);
+  const isAuthenticated = Boolean(user || hasDevSession);
 
-  if (isProtected && !user) {
+  if (isProtected && !isAuthenticated) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.searchParams.set("redirectTo", pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  if (isAuthPage && user) {
+  if (isAuthPage && isAuthenticated) {
     const dashUrl = request.nextUrl.clone();
     dashUrl.pathname = "/dashboard";
     return NextResponse.redirect(dashUrl);

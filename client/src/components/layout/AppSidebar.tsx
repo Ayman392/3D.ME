@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
+import Image from "next/image";
 
 interface NavItem {
   name: string;
@@ -33,6 +34,42 @@ export default function AppSidebar() {
     "ready" | "offline" | "checking"
   >("checking");
   const [engineDevice, setEngineDevice] = useState<string>("mps");
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+
+  const metadata =
+    user &&
+    "user_metadata" in user &&
+    typeof user.user_metadata === "object" &&
+    user.user_metadata !== null
+      ? (user.user_metadata as Record<string, unknown>)
+      : undefined;
+
+  const fullName =
+    typeof metadata?.full_name === "string" && metadata.full_name.trim()
+      ? metadata.full_name.trim()
+      : typeof metadata?.name === "string" && metadata.name.trim()
+        ? metadata.name.trim()
+        : null;
+
+  const avatarUrl =
+    typeof metadata?.avatar_url === "string" && metadata.avatar_url.trim()
+      ? metadata.avatar_url.trim()
+      : typeof metadata?.picture === "string" && metadata.picture.trim()
+        ? metadata.picture.trim()
+        : null;
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [avatarUrl]);
+
+  const displayName = fullName || user?.email || "Local User";
+  const initials = (fullName || user?.email || "3D")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
   useEffect(() => {
     let isMounted = true;
@@ -242,12 +279,29 @@ export default function AppSidebar() {
       <div className="border-t border-white/75 bg-white/40 p-3 dark:border-white/10 dark:bg-white/[0.02]">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-white/80 bg-white/75 font-mono text-[10px] font-semibold text-[#0077CC] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#5CC8FF]">
-              {user?.email ? user.email.slice(0, 2).toUpperCase() : "3D"}
-            </div>
+            {avatarUrl && !avatarLoadError ? (
+              <Image
+                width={24}
+                height={24}
+                src={avatarUrl}
+                alt={displayName}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarLoadError(true)}
+                className="size-6 shrink-0 rounded-lg border border-white/80 object-cover dark:border-white/12"
+              />
+            ) : (
+              <div className="flex size-6 shrink-0 items-center justify-center rounded-lg border border-white/80 bg-white/75 font-mono text-[10px] font-semibold text-[#0077CC] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#5CC8FF]">
+                {initials}
+              </div>
+            )}
             <div className="min-w-0 overflow-hidden">
-              <div className="max-w-[120px] truncate font-mono text-xs opacity-80">
-                {user?.email || "Local User"}
+              <div
+                title={
+                  user?.email ? `${displayName} (${user.email})` : displayName
+                }
+                className="max-w-[120px] truncate font-mono text-xs opacity-80"
+              >
+                {displayName}
               </div>
             </div>
           </div>

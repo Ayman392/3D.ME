@@ -151,15 +151,30 @@ async def route_classify(req: ClassifyRequest):
 
 @app.get("/health")
 def health():
-    manager = TripoSRModelManager()
-    sf3d_info = image3d_registry.get("sf3d").health(is_busy=image3d_registry.is_busy())
+    device = "cpu"
+    try:
+        manager = TripoSRModelManager()
+        device = getattr(manager, "device", "cpu")
+    except Exception as exc:
+        logger.warning(f"TripoSRModelManager health check warning: {exc}")
+
+    is_busy = False
+    sf3d_info: Dict[str, Any] = {"status": "unavailable", "reason": "not checked"}
+    try:
+        is_busy = image3d_registry.is_busy()
+        sf3d_info = image3d_registry.get("sf3d").health(is_busy=is_busy)
+    except Exception as exc:
+        logger.warning(f"SF3D health check warning: {exc}")
+        sf3d_info = {"status": "unavailable", "reason": str(exc)}
+
     return {
         "status": "ok",
         "service": "3d.me AI Engine",
         "model": "stabilityai/TripoSR",
-        "device": manager.device,
-        "mps_available": manager.device == "mps",
+        "device": device,
+        "mps_available": device == "mps",
         "ready": True,
+        "busy": is_busy,
         "sf3d": sf3d_info,
     }
 

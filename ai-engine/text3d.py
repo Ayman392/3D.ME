@@ -27,7 +27,6 @@ from typing import Dict, Any, List, Optional, Tuple
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from fastapi.responses import FileResponse
-import numpy as np
 from PIL import Image, ImageDraw
 import torch
 import trimesh
@@ -335,7 +334,7 @@ def _run_candidate_generation_task(
 
     try:
         job["progress"] = 15
-        job["message"] = "Generating 4 candidates with SD-Turbo"
+        job["message"] = "Generating 4 candidates with SD-Turbo on Apple Silicon..."
 
         images = generate_candidate_images(
             prompt=formatted_p,

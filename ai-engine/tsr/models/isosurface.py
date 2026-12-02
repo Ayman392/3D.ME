@@ -3,19 +3,7 @@ from typing import Callable, Optional, Tuple
 import numpy as np
 import torch
 import torch.nn as nn
-try:
-        from torchmcubes import marching_cubes  # type: ignore
-except ImportError:
-    from skimage.measure import marching_cubes as _sk_marching_cubes
-
-    def marching_cubes(volume, threshold):
-        verts, faces, _, _ = _sk_marching_cubes(volume.numpy(), level=threshold)
-        # reverse axis order to match torchmcubes, since the code below flips it back
-        verts = np.ascontiguousarray(verts[:, ::-1])
-        return (
-            torch.from_numpy(verts).float(),
-            torch.from_numpy(faces.astype(np.int64)),
-        )
+from torchmcubes import marching_cubes
 
 
 class IsosurfaceHelper(nn.Module):

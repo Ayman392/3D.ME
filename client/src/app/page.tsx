@@ -2,6 +2,8 @@ import { LiquidAccordion } from "@/components/Home/FAQ/page";
 import BeamWordmarkFooter from "@/components/Home/Footer/page";
 import HeroSection from "@/components/Home/Hero/page";
 import { FeatureSteps } from "@/components/Home/HowItWorks/page";
+import OutputShowcase from "@/components/Home/OutputShowcase/page";
+import WorkflowMatrix from "@/components/Home/WorkflowMatrix/page";
 
 const features = [
   {
@@ -71,6 +73,12 @@ export default function HomePage() {
           autoPlayInterval={4000}
           imageHeight="h-[500px]"
         />
+      </section>
+      <section id="showcase" className="scroll-mt-24">
+        <OutputShowcase />
+      </section>
+      <section id="workflow-matrix" className="scroll-mt-24">
+        <WorkflowMatrix />
       </section>
       <LiquidAccordion items={FAQ} defaultOpen={0} />
       <BeamWordmarkFooter brand="3d.me" />

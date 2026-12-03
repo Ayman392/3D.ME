@@ -161,7 +161,8 @@ export function rebuildTemplate(
 export interface AgentDesignRequest {
   prompt: string;
   project_id?: string;
-  components?: DesignComponent[];
+  /** Full library parts (size, mount holes, ports...). */
+  components?: Array<Record<string, unknown>>;
   user_measurements?: Record<string, number>;
   photo_features?: string[];
   /** Data URL or raw base64 of a reference photo. */
@@ -212,6 +213,30 @@ export function startAgentDesign(
   signal?: AbortSignal,
 ) {
   return postJson<AgentStartResponse>("/cad/agent/design", req, signal);
+}
+
+export interface AgentEditRequest {
+  /** Plain-language change, e.g. "make the walls 3 mm thick". */
+  instruction: string;
+  components?: Array<Record<string, unknown>>;
+  measurements?: Record<string, number>;
+}
+
+/**
+ * Applies a plain-language edit to an existing AI design. The engine edits
+ * the saved CAD code and rebuilds, so the part is not designed from scratch.
+ * Poll the returned job with pollAgentJob.
+ */
+export function startAgentEdit(
+  projectId: string,
+  req: AgentEditRequest,
+  signal?: AbortSignal,
+) {
+  return postJson<AgentStartResponse>(
+    `/cad/agent/design/${encodeURIComponent(projectId)}/edit`,
+    req,
+    signal,
+  );
 }
 
 export function getAgentJob(jobId: string, signal?: AbortSignal) {

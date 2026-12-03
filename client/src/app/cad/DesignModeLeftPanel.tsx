@@ -82,7 +82,7 @@ interface DesignModeLeftPanelProps {
   detectedFeatures: Array<{ key: string; label: string; detected: boolean }>;
   onToggleFeature: (featureLabel: string) => void;
   components: DesignComponentItem[];
-  onAddComponent: () => void;
+  onAddComponent?: () => void;
   onRemoveComponent: (id: string) => void;
   onChangeAnchor: (id: string, anchor: string) => void;
   missingMeasurements: MissingMeasurementItem[];
@@ -413,7 +413,9 @@ export default function DesignModeLeftPanel({
       </div>
 
       {/* Internal Components */}
-      <div className={`${glassCard} overflow-hidden`}>
+      <div
+        className={`${glassCard} overflow-hidden ${onAddComponent ? "" : "hidden"}`}
+      >
         <button
           type="button"
           onClick={() => setIsComponentsOpen(!isComponentsOpen)}

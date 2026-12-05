@@ -129,7 +129,7 @@ export default function OutputShowcase() {
   return (
     <div className="relative mx-auto w-full max-w-7xl px-4 py-8 md:py-12">
       <section className="space-y-8 md:space-y-10">
-        <h2 className="text-left text-3xl font-bold leading-[1.15] tracking-[-0.025em] text-slate-900 md:text-[60px] md:leading-none">
+        <h2 className="mb-8 text-left text-3xl font-bold leading-[1.15] tracking-[-0.025em] text-slate-900 dark:text-[#F1F7FF] md:mb-10 md:text-[60px] md:leading-none">
           Interactive 3D Output Showcase
         </h2>
 
@@ -141,7 +141,7 @@ export default function OutputShowcase() {
           }}
           className="w-full space-y-6"
         >
-          <div className="flex justify-start overflow-x-auto pb-1">
+          <div className="flex justify-start overflow-x-auto overflow-y-hidden pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <TabsList className="h-11 items-center gap-1.5 rounded-full border border-white/80 bg-white/40 p-1 shadow-[0_8px_30px_rgba(15,23,42,0.04)] backdrop-blur-2xl">
               {SHOWCASE_MODES.map((mode) => (
                 <TabsTrigger

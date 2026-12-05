@@ -3,7 +3,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { motion } from "framer-motion";
 import { LiquidToggle, NimbusToggleIcons } from "@/components/ui/theme-toggle";
+import { applyTheme, useTheme } from "@/lib/theme";
 
 export type NimbusFx =
   | "plane"
@@ -914,23 +916,20 @@ export function Navbar({
   hideOnRoutes = HIDDEN_NAVBAR_ROUTES,
 }: NavbarProps) {
   const pathname = usePathname();
-  const [dark, setDark] = React.useState(defaultDark);
+  const theme = useTheme();
+  const dark = theme === "dark";
   const [hash, setHash] = React.useState("");
 
   React.useEffect(() => {
     try {
       const saved = window.localStorage.getItem("theme");
-      if (saved === "dark") {
-        setDark(true);
-      } else if (saved === "light") {
-        setDark(false);
-      } else if (document.documentElement.classList.contains("dark")) {
-        setDark(true);
-      }
+      const initialTheme =
+        saved === "dark" || (saved === null && defaultDark) ? "dark" : "light";
+      applyTheme(initialTheme);
     } catch {
-      /* ignore storage errors */
+      applyTheme(defaultDark ? "dark" : "light");
     }
-  }, []);
+  }, [defaultDark]);
 
   React.useEffect(() => {
     const syncHash = () => setHash(window.location.hash || "");
@@ -958,15 +957,6 @@ export function Navbar({
     return idx >= 0 ? idx : defaultActive;
   }, [active, items, pathname, hash, defaultActive]);
 
-  React.useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-    try {
-      window.localStorage.setItem("theme", dark ? "dark" : "light");
-    } catch {
-      /* ignore storage errors */
-    }
-  }, [dark]);
-
   if (isRouteHidden(pathname, hideOnRoutes)) {
     return null;
   }
@@ -974,7 +964,12 @@ export function Navbar({
   const tone = dark ? "dark" : "light";
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4 md:bottom-auto md:top-4">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.45, delay: 0.15 }}
+      className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4 md:bottom-auto md:top-4"
+    >
       <div className="pointer-events-auto flex w-full max-w-7xl items-center justify-between gap-3">
         <Link
           href="/"
@@ -1003,13 +998,15 @@ export function Navbar({
             size={toggleSize}
             tone={tone}
             checked={dark}
-            onCheckedChange={setDark}
+            onCheckedChange={(checked) =>
+              applyTheme(checked ? "dark" : "light")
+            }
             icons={{ off: NimbusToggleIcons.sun, on: NimbusToggleIcons.moon }}
             label="Toggle dark mode"
           />
         </div>
       </div>
-    </div>
+    </motion.div>
   );
 }
 export { Navbar as NavbarShell, LiquidNavbar as Component };

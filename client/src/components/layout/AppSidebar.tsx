@@ -13,11 +13,15 @@ import {
   Settings,
   LogOut,
   Layers,
+  Sun,
+  Moon,
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
 import Image from "next/image";
+import { LiquidToggle, NimbusToggleIcons } from "@/components/ui/theme-toggle";
+import { applyTheme, useTheme } from "@/lib/theme";
 
 interface NavItem {
   name: string;
@@ -30,6 +34,7 @@ interface NavItem {
 export default function AppSidebar() {
   const pathname = usePathname();
   const { user, signOut } = useAuth();
+  const theme = useTheme();
   const [engineStatus, setEngineStatus] = useState<
     "ready" | "offline" | "checking"
   >("checking");
@@ -155,7 +160,7 @@ export default function AppSidebar() {
       <div>
         {/* Logo / Brand Header */}
         <div className="flex h-12 items-center justify-between border-b border-white/75 bg-white/45 px-4 dark:border-white/10 dark:bg-white/[0.03]">
-          <Link href="/dashboard" className="flex items-center gap-2.5">
+          <Link href="/" className="flex items-center gap-2.5">
             <motion.div
               whileHover={{ scale: 1.08, rotate: -4 }}
               whileTap={{ scale: 0.94 }}
@@ -270,6 +275,41 @@ export default function AppSidebar() {
                 />
                 <span className="relative z-10">Settings</span>
               </Link>
+              <div className="flex items-center justify-between rounded-xl px-3 py-2 text-xs text-[#0B132B]/65 dark:text-white/65">
+                <div className="flex items-center gap-2.5">
+                  {theme === "dark" ? (
+                    <Moon
+                      className="size-3.5 text-[#00A2FF]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Sun
+                      className="size-3.5 text-[#00A2FF]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>Theme</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] text-[#0B132B]/50 dark:text-white/50">
+                    {theme === "dark" ? "Dark" : "Light"}
+                  </span>
+                  <LiquidToggle
+                    size={24}
+                    tone={theme}
+                    checked={theme === "dark"}
+                    onCheckedChange={(checked) =>
+                      applyTheme(checked ? "dark" : "light")
+                    }
+                    icons={{
+                      off: NimbusToggleIcons.sun,
+                      on: NimbusToggleIcons.moon,
+                    }}
+                    label="Toggle color theme"
+                    className="shrink-0"
+                  />
+                </div>
+              </div>
             </div>
           </div>
         </div>

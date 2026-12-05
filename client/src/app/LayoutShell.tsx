@@ -2,6 +2,7 @@
 
 import React from "react";
 import { usePathname } from "next/navigation";
+import { MotionConfig, motion } from "framer-motion";
 import { Navbar } from "@/components/Home/Navbar/page";
 
 const HIDE_NAVBAR_ROUTES = [
@@ -23,11 +24,15 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       {!hideNavbar && (
         <Navbar defaultDark={false} defaultActive={0} sound={false} />
       )}
-      <main
+      <motion.main
+        key={pathname}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
         className={
           hideNavbar
             ? "flex min-h-0 w-full flex-1 flex-col overflow-hidden"
@@ -35,7 +40,7 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
         }
       >
         {children}
-      </main>
-    </>
+      </motion.main>
+    </MotionConfig>
   );
 }

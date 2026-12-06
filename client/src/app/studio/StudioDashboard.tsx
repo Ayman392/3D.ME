@@ -342,24 +342,43 @@ export function StudioDashboard() {
       return;
     }
 
+    // The engine builds a 3D model from an image, so a text-only request cannot work.
+    if (!uploadedFile) {
+      setStatusMessage(
+        "Upload a reference image first. The engine builds the 3D model from an image.",
+      );
+      return;
+    }
+
+    const displayName =
+      prompt.trim() ||
+      uploadedFileName ||
+      `${generationMode.toUpperCase()} Studio Generation`;
+
+    const markGeneration = async (
+      id: string | number | undefined,
+      values: Record<string, unknown>,
+    ) => {
+      if (!configured || !user || id === undefined) return;
+      await createClient().from("generations").update(values).eq("id", id);
+    };
+
     setIsGenerating(true);
     setStatusMessage(
       `Preparing ${generationMode === "hd" ? "HD Model" : "Smart Mesh"} (${quality}) with ${aiModel}...`,
     );
 
-    try {
-      let insertedId: string | number | undefined;
+    let insertedId: string | number | undefined;
 
+    try {
       if (configured && user) {
         const supabase = createClient();
         const { data } = await supabase
           .from("generations")
           .insert({
             user_id: user.id,
-            prompt:
-              prompt.trim() ||
-              uploadedFileName ||
-              `${generationMode.toUpperCase()} Studio Generation`,
+            name: displayName,
+            prompt: displayName,
             status: "queued",
           })
           .select("id")
@@ -369,29 +388,33 @@ export function StudioDashboard() {
         await loadGenerations();
       }
 
+      // The engine's /generate endpoint expects multipart form data with the image file.
+      const formData = new FormData();
+      formData.append("file", uploadedFile);
+      formData.append("quality", quality);
+
       const res = await fetch("/api/engine/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          generationId: insertedId,
-          tool: activeTool,
-          mode: generationMode,
-          quality,
-          prompt: prompt.trim(),
-          hasReferenceImage: Boolean(uploadedPreviewUrl),
-          referenceFileName: uploadedFileName,
-          generateInParts,
-          highResTexture,
-          isPrivate,
-          aiModel,
-          model: aiModel,
-        }),
+        body: formData,
       }).catch(() => null);
 
       if (!res || !res.ok) {
-        setStatusMessage(
-          "Generation job queued. Push & start the engine backend at /api/engine/generate to render live models.",
-        );
+        let reason = "Cannot reach the AI engine. Check that it is running.";
+        if (res) {
+          const body = (await res.json().catch(() => null)) as {
+            detail?: unknown;
+            message?: string;
+          } | null;
+          const detail =
+            typeof body?.detail === "string" ? body.detail : undefined;
+          reason =
+            detail ||
+            body?.message ||
+            `The engine returned an error (${res.status}).`;
+        }
+        await markGeneration(insertedId, { status: "failed" });
+        await loadGenerations();
+        setStatusMessage(`Generation failed: ${reason}`);
         return;
       }
 
@@ -408,19 +431,27 @@ export function StudioDashboard() {
         if (activeModel?.glbUrl?.startsWith("blob:")) {
           URL.revokeObjectURL(activeModel.glbUrl);
         }
+        const generationTime = data.generationTime ?? data.generation_time;
+        const fileSize = data.fileSize ?? data.file_size;
+        const vertexCount = data.vertexCount ?? data.vertex_count;
+        const faceCount = data.faceCount ?? data.face_count;
+
         setActiveModel({
           id: insertedId ? String(insertedId) : activeModel?.id,
-          name:
-            data.name ||
-            data.title ||
-            prompt.trim() ||
-            uploadedFileName ||
-            "Generated 3D Model",
+          name: data.name || data.title || displayName,
           glbUrl: resolvedUrl,
-          generationTime: data.generationTime ?? data.generation_time,
-          fileSize: data.fileSize ?? data.file_size,
-          vertexCount: data.vertexCount ?? data.vertex_count,
-          faceCount: data.faceCount ?? data.face_count,
+          generationTime,
+          fileSize,
+          vertexCount,
+          faceCount,
+        });
+        await markGeneration(insertedId, {
+          status: "ready",
+          glb_path: resolvedUrl,
+          generation_time: generationTime,
+          file_size: fileSize,
+          vertex_count: vertexCount,
+          face_count: faceCount,
         });
         setStatusMessage(null);
         await loadGenerations();

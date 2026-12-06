@@ -21,6 +21,7 @@ export default function RegisterPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -45,6 +46,11 @@ export default function RegisterPage() {
       setError(
         "Password needs 8+ characters with uppercase, lowercase, and a number.",
       );
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
       return;
     }
 
@@ -158,6 +164,23 @@ export default function RegisterPage() {
               )}
             </Button>
           </div>
+        </div>
+
+        <div className="grid gap-1.5">
+          <Label htmlFor="register-confirm-password" className={authLabelClass}>
+            Confirm password
+          </Label>
+          <Input
+            id="register-confirm-password"
+            name="confirmPassword"
+            type="password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Re-enter your password"
+            autoComplete="new-password"
+            required
+            className={authInputClass}
+          />
         </div>
 
         {error && (

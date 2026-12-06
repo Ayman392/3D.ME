@@ -6,7 +6,7 @@ import ModelViewer from "@/components/viewer/ModelViewer";
 import { createClient } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { History, Box, X, Cpu } from "lucide-react";
+import { History, Box, X, Cpu, Trash2, Loader2 } from "lucide-react";
 
 interface GenerationItem {
   id: string;
@@ -22,6 +22,8 @@ interface GenerationItem {
   vertex_count?: number;
   face_count?: number;
   created_at: string;
+  /** Set when the row was loaded from Supabase (only these rows can be deleted here). */
+  origin?: "supabase";
 }
 
 const glassRow =
@@ -31,6 +33,11 @@ export default function HistoryPage() {
   const [generations, setGenerations] = useState<GenerationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeModel, setActiveModel] = useState<GenerationItem | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<GenerationItem | null>(
+    null,
+  );
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -73,6 +80,7 @@ export default function HistoryPage() {
                   return {
                     ...row,
                     glb_url: glbUrl,
+                    origin: "supabase",
                   } as GenerationItem;
                 }),
               );
@@ -115,6 +123,79 @@ export default function HistoryPage() {
       isMounted = false;
     };
   }, []);
+
+  // Escape closes the confirmation dialog first, then the 3D preview.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (pendingDelete) {
+        if (!deleting) setPendingDelete(null);
+      } else {
+        setActiveModel(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pendingDelete, deleting]);
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    setDeleting(true);
+    setDeleteError(null);
+
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        throw new Error("You must be signed in to delete a generation.");
+      }
+
+      // Delete the record first. Row Level Security limits this to the user's own rows.
+      const { data: deletedRows, error: rowError } = await supabase
+        .from("generations")
+        .delete()
+        .eq("id", target.id)
+        .select("id");
+
+      if (rowError) throw new Error(rowError.message);
+      if (!deletedRows || deletedRows.length === 0) {
+        throw new Error("The generation could not be deleted.");
+      }
+
+      // Then remove the model file from the private bucket.
+      const paths = [`${user.id}/${target.id}.glb`];
+      if (
+        target.model_path &&
+        !paths.includes(target.model_path) &&
+        !target.model_path.startsWith("/") &&
+        !target.model_path.startsWith("http")
+      ) {
+        paths.push(target.model_path);
+      }
+      const { error: fileError } = await supabase.storage
+        .from("models")
+        .remove(paths);
+      if (fileError) {
+        console.warn(
+          "Record deleted, but the file could not be removed:",
+          fileError,
+        );
+      }
+
+      setGenerations((prev) => prev.filter((g) => g.id !== target.id));
+      setActiveModel((prev) => (prev?.id === target.id ? null : prev));
+      setPendingDelete(null);
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : "Could not delete the generation.",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background font-sans text-foreground">
@@ -160,11 +241,11 @@ export default function HistoryPage() {
             <div className="space-y-2.5">
               <div className="grid grid-cols-12 px-4 py-2 font-mono text-[10px] font-semibold tracking-wider text-[#0B132B]/50 uppercase dark:text-[#F1F7FF]/50">
                 <div className="col-span-1">Preview</div>
-                <div className="col-span-4">Model Name</div>
+                <div className="col-span-3">Model Name</div>
                 <div className="col-span-2">Date</div>
                 <div className="col-span-2">Status</div>
                 <div className="col-span-2">Provider</div>
-                <div className="col-span-1 text-right">Action</div>
+                <div className="col-span-2 text-right">Action</div>
               </div>
 
               <Separator className="bg-[#0B132B]/10 dark:bg-white/10" />
@@ -191,7 +272,7 @@ export default function HistoryPage() {
                   </div>
 
                   {/* Name */}
-                  <div className="col-span-4 truncate pr-4 font-medium text-[#0B132B] dark:text-[#F1F7FF]">
+                  <div className="col-span-3 truncate pr-4 font-medium text-[#0B132B] dark:text-[#F1F7FF]">
                     {item.name}
                   </div>
 
@@ -219,8 +300,8 @@ export default function HistoryPage() {
                     <span>Neural 3D</span>
                   </div>
 
-                  {/* Open button */}
-                  <div className="col-span-1 text-right">
+                  {/* Actions */}
+                  <div className="col-span-2 flex items-center justify-end gap-1.5">
                     <Button
                       type="button"
                       variant="outline"
@@ -230,6 +311,21 @@ export default function HistoryPage() {
                     >
                       Open
                     </Button>
+                    {item.origin === "supabase" && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setPendingDelete(item);
+                        }}
+                        aria-label={`Delete ${item.name}`}
+                        className="size-7 rounded-xl text-red-600 hover:bg-red-500/10 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -275,11 +371,76 @@ export default function HistoryPage() {
                   faceCount={activeModel.face_count}
                   onDownload={() => {
                     const a = document.createElement("a");
-                    a.href = `/api/engine/download/${activeModel.id}`;
+                    // Supabase rows use their signed file URL. Other rows use the engine download route.
+                    a.href =
+                      activeModel.origin === "supabase" && activeModel.glb_url
+                        ? activeModel.glb_url
+                        : `/api/engine/download/${activeModel.id}`;
                     a.download = `${activeModel.name}.glb`;
                     a.click();
                   }}
                 />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Delete confirmation */}
+        {pendingDelete && (
+          <div
+            onClick={() => {
+              if (!deleting) setPendingDelete(null);
+            }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-generation-title"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0B132B]/55 p-6 backdrop-blur-md"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl border border-white/85 bg-[#DCEBF5]/95 p-5 shadow-[0_24px_70px_-15px_rgba(0,40,90,0.45)] dark:border-white/15 dark:bg-[#0A1228]/95"
+            >
+              <h2
+                id="delete-generation-title"
+                className="font-mono text-sm font-semibold text-[#0B132B] dark:text-[#F1F7FF]"
+              >
+                Delete this generation?
+              </h2>
+              <p className="mt-2 font-mono text-xs text-[#0B132B]/70 dark:text-[#F1F7FF]/70">
+                “{pendingDelete.name}” and its model file will be permanently
+                removed.
+              </p>
+              {deleteError && (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 font-mono text-xs text-red-700 dark:text-red-300"
+                >
+                  {deleteError}
+                </p>
+              )}
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={deleting}
+                  onClick={() => setPendingDelete(null)}
+                  className="h-8 rounded-xl font-mono text-xs"
+                >
+                  Keep
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={deleting}
+                  onClick={() => {
+                    void confirmDelete();
+                  }}
+                  className="h-8 rounded-xl bg-red-600 font-mono text-xs text-white hover:bg-red-700"
+                >
+                  {deleting && <Loader2 className="size-3.5 animate-spin" />}
+                  <span>Delete</span>
+                </Button>
               </div>
             </div>
           </div>

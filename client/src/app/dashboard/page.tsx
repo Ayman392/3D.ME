@@ -24,6 +24,7 @@ import {
   Scissors,
   Wrench,
   Check,
+  X,
 } from "lucide-react";
 
 interface ImageMetadata {
@@ -149,6 +150,14 @@ function triggerFileDownload(url: string, filename: string) {
   document.body.removeChild(link);
 }
 
+interface ImageModelInfo {
+  id: string;
+  name: string;
+  description?: string;
+  available: boolean;
+  reason?: string | null;
+}
+
 export default function DashboardPage() {
   const [dashboardMode, setDashboardMode] = useState<"image" | "scan">("image");
 
@@ -157,6 +166,10 @@ export default function DashboardPage() {
   const [quality, setQuality] = useState<"Draft" | "Standard" | "High">(
     "Standard",
   );
+  const [model, setModel] = useState<"triposr" | "sf3d">("triposr");
+  const [imageModels, setImageModels] = useState<ImageModelInfo[] | null>(null);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -212,6 +225,24 @@ export default function DashboardPage() {
   useEffect(() => {
     previewUrlRef.current = imageMeta?.previewUrl ?? null;
   }, [imageMeta?.previewUrl]);
+
+  // Ask the engine which image-to-3D models are available (SF3D needs setup).
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/engine/image-to-3d/models", { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("model list unavailable");
+        return (await res.json()) as { models: ImageModelInfo[] };
+      })
+      .then((data) => setImageModels(data.models))
+      .catch(() => {
+        // Engine offline: TripoSR stays the only choice.
+      });
+    return () => controller.abort();
+  }, []);
+
+  const sf3d = imageModels?.find((m) => m.id === "sf3d");
+  const sf3dAvailable = sf3d?.available === true;
 
   useEffect(() => {
     return () => {
@@ -539,6 +570,8 @@ export default function DashboardPage() {
     }
 
     setIsGenerating(true);
+    setIsCancelling(false);
+    setActiveJobId(null);
     setProgress(5);
     setStatusMessage("Sending image to 3D engine...");
     setErrorMessage(null);
@@ -551,6 +584,7 @@ export default function DashboardPage() {
       const formData = new FormData();
       formData.append("file", imageMeta.file);
       formData.append("quality", quality);
+      formData.append("model", model);
 
       const response = await fetch("/api/engine/generate", {
         method: "POST",
@@ -566,6 +600,7 @@ export default function DashboardPage() {
 
       const jobData = (await response.json()) as { job_id: string };
       const jobId = jobData.job_id;
+      setActiveJobId(jobId);
 
       pollIntervalRef.current = setInterval(async () => {
         try {
@@ -606,15 +641,23 @@ export default function DashboardPage() {
 
             setGenerationResult(result);
             setIsGenerating(false);
+            setIsCancelling(false);
+            setActiveJobId(null);
 
             await recordGenerationInSupabase(result, imageMeta);
-          } else if (job.status === "failed") {
+          } else if (job.status === "failed" || job.status === "cancelled") {
             if (pollIntervalRef.current) {
               clearInterval(pollIntervalRef.current);
               pollIntervalRef.current = null;
             }
             setIsGenerating(false);
-            setErrorMessage(job.error || "3D generation failed.");
+            setIsCancelling(false);
+            setActiveJobId(null);
+            setErrorMessage(
+              job.status === "cancelled"
+                ? "Generation cancelled."
+                : job.error || "3D generation failed.",
+            );
           }
         } catch (err) {
           console.error("Polling error:", err);
@@ -622,10 +665,34 @@ export default function DashboardPage() {
       }, 1000);
     } catch (err: unknown) {
       setIsGenerating(false);
+      setActiveJobId(null);
       setErrorMessage(
         err instanceof Error
           ? err.message
           : "Failed to communicate with 3D engine.",
+      );
+    }
+  };
+
+  const cancelGeneration = async () => {
+    if (!activeJobId || isCancelling) return;
+    setIsCancelling(true);
+    setStatusMessage("Cancelling...");
+    try {
+      const res = await fetch(`/api/engine/jobs/${activeJobId}/cancel`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as {
+          detail?: string;
+        };
+        throw new Error(body.detail || "Could not cancel the job.");
+      }
+      // The polling loop sees the "cancelled" status and resets the page.
+    } catch (err) {
+      setIsCancelling(false);
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not cancel the job.",
       );
     }
   };
@@ -951,6 +1018,56 @@ export default function DashboardPage() {
                   {/* Generation Controls */}
                   <div className="space-y-2.5">
                     <Label className="block font-mono text-[11px] font-semibold tracking-wider text-[#0B132B]/65 uppercase dark:text-[#F1F7FF]/65">
+                      3D Model
+                    </Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          {
+                            id: "triposr",
+                            name: "TripoSR",
+                            hint: "Fast, default",
+                          },
+                          { id: "sf3d", name: "SF3D", hint: "Textured" },
+                        ] as const
+                      ).map((m) => {
+                        const unavailable = m.id === "sf3d" && !sf3dAvailable;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            disabled={isGenerating || unavailable}
+                            aria-pressed={model === m.id}
+                            title={
+                              unavailable
+                                ? `SF3D is not available${sf3d?.reason ? `: ${sf3d.reason}` : "."}`
+                                : undefined
+                            }
+                            onClick={() => setModel(m.id)}
+                            className={`rounded-xl border px-3 py-2 text-center font-mono text-xs transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
+                              model === m.id
+                                ? "border-[#00A2FF]/60 bg-[#00A2FF]/12 font-semibold text-[#0077CC] shadow-xs dark:text-[#5CC8FF]"
+                                : "border-white/75 bg-white/55 text-[#0B132B]/65 hover:bg-white/80 hover:text-[#0B132B] dark:border-white/10 dark:bg-white/[0.04] dark:text-[#F1F7FF]/65 dark:hover:bg-white/[0.08] dark:hover:text-[#F1F7FF]"
+                            }`}
+                          >
+                            <div>{m.name}</div>
+                            <div className="text-[10px] opacity-65">
+                              {unavailable ? "unavailable" : m.hint}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {model === "sf3d" && (
+                      <p className="font-mono text-[11px] text-[#0B132B]/55 dark:text-[#F1F7FF]/55">
+                        SF3D builds a textured mesh and ignores the mesh quality
+                        setting below.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <Label className="block font-mono text-[11px] font-semibold tracking-wider text-[#0B132B]/65 uppercase dark:text-[#F1F7FF]/65">
                       Mesh Quality
                     </Label>
                     <div className="grid grid-cols-3 gap-2">
@@ -958,7 +1075,7 @@ export default function DashboardPage() {
                         <button
                           key={q}
                           type="button"
-                          disabled={isGenerating}
+                          disabled={isGenerating || model === "sf3d"}
                           onClick={() => setQuality(q)}
                           className={`rounded-xl border px-3 py-2 text-center font-mono text-xs transition-all ${
                             quality === q
@@ -1757,6 +1874,20 @@ export default function DashboardPage() {
                     </>
                   )}
                 </Button>
+                {isGenerating && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!activeJobId || isCancelling}
+                    onClick={() => {
+                      void cancelGeneration();
+                    }}
+                    className={`mt-2 h-10 w-full gap-2 ${secondaryBtn}`}
+                  >
+                    <X className="size-4" />
+                    <span>{isCancelling ? "Cancelling..." : "Cancel"}</span>
+                  </Button>
+                )}
               </div>
             )}
           </div>

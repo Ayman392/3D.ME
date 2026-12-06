@@ -1,9 +1,11 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { MotionConfig, motion } from "framer-motion";
 import { Navbar } from "@/components/Home/Navbar/page";
+import { HomeMotion } from "@/components/Home/HomeMotion";
+import { applyTheme } from "@/lib/theme";
 
 const HIDE_NAVBAR_ROUTES = [
   "/dashboard",
@@ -17,11 +19,24 @@ const HIDE_NAVBAR_ROUTES = [
 
 export function LayoutShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+
+  useEffect(() => {
+    try {
+      const savedTheme = window.localStorage.getItem("theme");
+      if (savedTheme === "dark" || savedTheme === "light") {
+        applyTheme(savedTheme);
+      }
+    } catch {
+      // Keep the current theme if browser storage is unavailable.
+    }
+  }, [pathname]);
+
   const normalizedPath = pathname.toLowerCase();
   const hideNavbar = HIDE_NAVBAR_ROUTES.some(
     (route) =>
       normalizedPath === route || normalizedPath.startsWith(`${route}/`),
   );
+  const isHome = normalizedPath === "/";
 
   return (
     <MotionConfig reducedMotion="user">
@@ -39,7 +54,7 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
             : "flex-1 pb-24 md:pb-0 md:pt-20"
         }
       >
-        {children}
+        {isHome ? <HomeMotion>{children}</HomeMotion> : children}
       </motion.main>
     </MotionConfig>
   );

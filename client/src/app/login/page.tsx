@@ -40,7 +40,11 @@ function LoginForm() {
       });
 
       if (signInError) {
-        setError(signInError.message || "Invalid email or password.");
+        setError(
+          /invalid login credentials/i.test(signInError.message)
+            ? "Invalid email or password."
+            : signInError.message || "Invalid email or password.",
+        );
         return;
       }
 
